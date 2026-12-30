@@ -23,6 +23,11 @@ import (
 const (
 	totpPeriod        = 30 // 秒
 	recoveryCodeCount = 10
+	recoveryCodeLen   = 16 // 规范化后的长度
+
+	// 每个账号 15 分钟内的验证码尝试总数。单个来源另由 loginLimit 限制为 5 次，
+	// 所以一个来源无法独自用完它、把管理员锁在外面。
+	maxTOTPAttempts = 30
 )
 
 var b32 = base32.StdEncoding.WithPadding(base32.NoPadding)
@@ -118,7 +123,8 @@ func (s *Server) loginSecondFactor(w http.ResponseWriter, user store.User, code,
 		return false
 	}
 	// 按账号限速：知道密码的人换 IP 也不能继续猜验证码。
-	if !s.totpLimit.allow(userKey(user.ID)) {
+	// 恢复码有 80 位随机，不可能猜中，因此不受此限制：账号被人恶意锁住时，管理员仍可用它登录。
+	if len(normalizeCode(code)) != recoveryCodeLen && !s.totpLimit.allow(userKey(user.ID)) {
 		tooMany(w)
 		return false
 	}

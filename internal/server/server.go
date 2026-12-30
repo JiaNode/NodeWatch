@@ -80,7 +80,7 @@ func New(cfg Config) (*Server, error) {
 		hub:           newHub(nodes),
 		loginLimit:    newLimiter(5, 15*time.Minute, cfg.Now),
 		enrollLimit:   newLimiter(10, 15*time.Minute, cfg.Now),
-		totpLimit:     newLimiter(10, 15*time.Minute, cfg.Now),
+		totpLimit:     newLimiter(maxTOTPAttempts, 15*time.Minute, cfg.Now),
 		reauthLimit:   newLimiter(5, 15*time.Minute, cfg.Now),
 		hashSlots:     make(chan struct{}, 4),
 		dummyHash:     dummy,
@@ -168,7 +168,7 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		if s.secureCookies { // 仅 HTTPS 部署时才声明，避免本机明文访问被钉死到 HTTPS
-			h.Set("Strict-Transport-Security", "max-age=63072000; includeSubDomains")
+			h.Set("Strict-Transport-Security", "max-age=63072000")
 		}
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			h.Set("Cache-Control", "no-store")

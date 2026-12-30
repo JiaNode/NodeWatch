@@ -23,7 +23,10 @@ if [ "$role" = server ]; then
 fi
 if [ "$role" = server ] && [ ! -e /etc/nodewatch/server.env ]; then
 	install -d -m 0755 /etc/nodewatch
-	install -m 0644 "$here/server.env" /etc/nodewatch/server.env
+	install -m 0640 "$here/server.env" /etc/nodewatch/server.env
+fi
+if [ "$role" = server ]; then
+	chmod 0640 /etc/nodewatch/server.env # 可能含代理密码；由 systemd 以 root 读取。同时收紧旧版本装的文件
 fi
 systemctl daemon-reload
 systemctl try-restart "$name" # 升级时重启；首次安装时不做任何事

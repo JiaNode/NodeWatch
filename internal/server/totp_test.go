@@ -124,14 +124,27 @@ func TestTOTPCodeSingleUseUnderConcurrency(t *testing.T) {
 func TestSecondFactorLimitIsPerAccount(t *testing.T) {
 	e := setup(t)
 	e.login()
-	secret, _ := e.enable2FA()
+	secret, recovery := e.enable2FA()
 	e.nextStep()
-	for range 10 {
+	// 单个来源先被自己的限额挡住，换个来源仍能正常登录。
+	e.srv.loginLimit.reset("127.0.0.1")
+	for range 5 {
+		e.want(401, "POST", "/api/v1/login", login2(testPassword, "000"))
+	}
+	e.want(429, "POST", "/api/v1/login", login2(testPassword, "000"))
+	e.srv.loginLimit.reset("127.0.0.1")
+	e.want(200, "POST", "/api/v1/login", login2(testPassword, e.code(secret)))
+	e.nextStep()
+
+	for range maxTOTPAttempts {
 		e.srv.loginLimit.reset("127.0.0.1") // 模拟更换 IP
 		e.want(401, "POST", "/api/v1/login", login2(testPassword, "000"))
 	}
 	e.srv.loginLimit.reset("127.0.0.1")
 	e.want(429, "POST", "/api/v1/login", login2(testPassword, e.code(secret)))
+	// 达到账号总上限时，恢复码仍可登录；错误的恢复码不行。
+	e.want(401, "POST", "/api/v1/login", login2(testPassword, "aaaa-aaaa-aaaa-aaaa"))
+	e.want(200, "POST", "/api/v1/login", login2(testPassword, recovery[0]))
 }
 
 func TestTwoFactorChangesRequireReauth(t *testing.T) {

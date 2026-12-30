@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -128,5 +129,44 @@ func TestHugeLoadStaysFinite(t *testing.T) {
 	}
 	if _, err := json.Marshal(acc.bucket("n").Point); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// 来源再多，限速表也不会无限增长，且已被限制的来源基本保留。
+func TestLimiterIsBounded(t *testing.T) {
+	now := time.Now()
+	l := newLimiter(3, time.Minute, func() time.Time { return now })
+	for range 3 {
+		l.allow("blocked")
+	}
+	for i := range 3 * maxLimiterKeys {
+		l.allow(fmt.Sprint(i))
+	}
+	if len(l.hits) > maxLimiterKeys {
+		t.Fatalf("记录数 = %d", len(l.hits))
+	}
+	if l.allow("blocked") {
+		t.Error("已被限制的来源被放行")
+	}
+	now = now.Add(2 * time.Minute)
+	if !l.allow("blocked") {
+		t.Error("窗口过后应恢复")
+	}
+}
+
+// HSTS 只在 HTTPS 部署时发送，且不波及其他子域名。
+func TestHSTSScope(t *testing.T) {
+	st := setup(t).store
+	for origin, want := range map[string]string{"https://status.example.com": "max-age=63072000", "http://localhost:8090": ""} {
+		srv, err := New(Config{Store: st, Origin: origin, Interval: time.Second})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, httptest.NewRequest("GET", "/healthz", nil))
+		if got := w.Header().Get("Strict-Transport-Security"); got != want {
+			t.Errorf("%s: HSTS = %q", origin, got)
+		}
+		srv.Close()
 	}
 }

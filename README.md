@@ -130,6 +130,7 @@ status.example.com {
 sudo runuser -u nodewatch-server -- /usr/local/bin/nodewatch-server disable-2fa -data /var/lib/nodewatch-server
 ```
 
+- 15 分钟内，每个来源最多尝试登录 5 次，每个账号最多尝试 30 次验证码。账号被他人恶意锁住时，可以用恢复码登录。
 - 两步验证依赖准确的时间，服务器需要开启时间同步（NTP）。
 - TOTP 密钥必须能还原才能校验，因此在数据库中是明文。请像保护密码一样保护数据库及其备份。
 
@@ -365,7 +366,7 @@ curl "$BASE/api/v1/public/status"    # 状态页未开启时返回 404
 
 修改通知渠道（Telegram / Webhook）需要重新输入密码（启用两步验证时还需验证码），防止会话被盗后被用来转移告警或滥用已存密钥签名。
 
-API Key 不能管理账号、两步验证、通知、延迟监测目标、状态页或其他 API Key。`nodes:write` 可以删除节点，请只在需要时授予。使用反向代理时必须加 `-trust-proxy`，IP 白名单才能识别真实来源。
+API Key 不能管理账号、两步验证、通知、延迟监测目标、状态页或其他 API Key。`nodes:write` 可以删除节点，也可以通过修改 `meta.public` 让节点显示在已开启的公开状态页上，请只在需要时授予。使用反向代理时必须加 `-trust-proxy`，IP 白名单才能识别真实来源。
 
 ### 节点字段
 

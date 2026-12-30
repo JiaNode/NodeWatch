@@ -16,7 +16,7 @@ import { SettingsPage } from "./SettingsPage";
 const SCOPES = [
   ["nodes:read", "查看节点和实时指标"],
   ["metrics:read", "查看历史数据"],
-  ["nodes:write", "添加、编辑和删除节点"],
+  ["nodes:write", "添加、编辑和删除节点，可设为在状态页公开"],
 ] as const;
 
 type Open = { kind: "create" } | { kind: "created"; key: string } | { kind: "delete"; item: ApiKey } | null;
