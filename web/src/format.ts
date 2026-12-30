@@ -24,6 +24,14 @@ export function dateTime(unix: number): string {
   return new Date(unix * 1000).toLocaleString("zh-CN", { hour12: false });
 }
 
+/** 从 User-Agent 得出便于辨认的名称，只供参考：它由对方自行填写。 */
+export function deviceName(userAgent: string): string {
+  const find = (list: [RegExp, string][]) => list.find(([pattern]) => pattern.test(userAgent))?.[1];
+  const browser = find([[/Edg/, "Edge"], [/OPR\//, "Opera"], [/Firefox|FxiOS/, "Firefox"], [/Chrome|CriOS/, "Chrome"], [/Safari/, "Safari"]]);
+  const system = find([[/iPhone/, "iPhone"], [/iPad/, "iPad"], [/Android/, "Android"], [/Windows/, "Windows"], [/Mac OS X|Macintosh/, "macOS"], [/CrOS/, "ChromeOS"], [/Linux/, "Linux"]]);
+  return [browser, system].filter(Boolean).join(" · ") || userAgent.split(" ")[0] || "未知设备";
+}
+
 /** 按日历日计算距离 YYYY-MM-DD 还有几天，不受时区和夏令时影响。 */
 export function daysUntil(date: string): number {
   const now = new Date();

@@ -99,6 +99,10 @@ func New(cfg Config) (*Server, error) {
 	mux.HandleFunc("POST /api/v1/login", s.login)
 	mux.HandleFunc("POST /api/v1/logout", s.admin(s.logout))
 	mux.HandleFunc("GET /api/v1/session", s.admin(s.session))
+	mux.HandleFunc("GET /api/v1/sessions", s.admin(s.listSessions))
+	mux.HandleFunc("DELETE /api/v1/sessions", s.admin(s.revokeOtherSessions))
+	mux.HandleFunc("DELETE /api/v1/sessions/{id}", s.admin(s.revokeSession))
+	mux.HandleFunc("PUT /api/v1/password", s.admin(s.changePassword))
 	mux.HandleFunc("GET /api/v1/2fa", s.admin(s.totpStatus))
 	mux.HandleFunc("POST /api/v1/2fa/setup", s.admin(s.totpSetup))
 	mux.HandleFunc("POST /api/v1/2fa/enable", s.admin(s.totpEnable))
@@ -209,8 +213,12 @@ func (s *Server) currentSession(r *http.Request) (token, user string, err error)
 	if err != nil {
 		return "", "", store.ErrNotFound
 	}
-	user, err = s.Store.SessionUsername(hashToken(c.Value), s.Now())
-	return c.Value, user, err
+	v, err := s.Store.Session(hashToken(c.Value), s.Now())
+	if err != nil {
+		return "", "", err
+	}
+	s.touchSession(r, c.Value, v)
+	return c.Value, v.Username, nil
 }
 
 type adminHandler func(w http.ResponseWriter, r *http.Request, token, user string)
@@ -279,7 +287,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	}
 	token := randomToken(32)
 	now := s.Now()
-	if err := s.Store.CreateSession(hashToken(token), user.ID, now, now.Add(sessionTTL)); err != nil {
+	if err := s.Store.CreateSession(hashToken(token), user.ID, randomToken(12), s.clientIP(r), userAgent(r), now, now.Add(sessionTTL)); err != nil {
 		s.internal(w, err)
 		return
 	}

@@ -312,7 +312,7 @@ func TestSecretsAreNotStoredInPlaintext(t *testing.T) {
 	if _, err := e.store.NodeIDByToken(n.Token); err != store.ErrNotFound {
 		t.Fatal("节点 token 以明文入库")
 	}
-	if _, err := e.store.SessionUsername(e.cookie.Value, time.Now()); err != store.ErrNotFound {
+	if _, err := e.store.Session(e.cookie.Value, time.Now()); err != store.ErrNotFound {
 		t.Fatal("会话 token 以明文入库")
 	}
 }

@@ -164,6 +164,15 @@ export interface EnrollCode {
   server: string;
 }
 
+export interface LoginSession {
+  id: string;
+  created_at: number;
+  last_seen: number;
+  ip: string;
+  user_agent: string;
+  current: boolean;
+}
+
 export interface TotpStatus {
   enabled: boolean;
   recovery_left: number;
@@ -302,6 +311,10 @@ export const api = {
   login: (username: string, password: string, code: string) =>
     withSession(call("POST", "/login", { username, password, code })),
   logout: () => call<void>("POST", "/logout"),
+  sessions: async () => (await call<{ sessions: LoginSession[] }>("GET", "/sessions")).sessions,
+  revokeSession: (id: string) => call<void>("DELETE", `/sessions/${encodeURIComponent(id)}`),
+  revokeOtherSessions: () => call<void>("DELETE", "/sessions"),
+  changePassword: (update: { password: string; code: string; new_password: string; revoke_api_keys: boolean }) => call<void>("PUT", "/password", update),
   totp: () => call<TotpStatus>("GET", "/2fa"),
   totpSetup: (password: string) => call<TotpSetup>("POST", "/2fa/setup", { password, code: "" }),
   totpEnable: (code: string) => call<RecoveryCodes>("POST", "/2fa/enable", { code }),

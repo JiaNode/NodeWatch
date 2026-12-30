@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { encode } from "uqr";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Password, Sessions } from "./Account";
 import { api, type TotpSetup, type TotpStatus } from "./api";
 import { ErrorText, errorMessage } from "./common";
 import { Actions, Command, Field, Modal, useSubmit } from "./form";
@@ -15,7 +16,7 @@ type Step =
   | { kind: "codes"; codes: string[] }
   | { kind: "on"; status: TotpStatus };
 
-/** 两步验证的启用、恢复码和关闭。 */
+/** 修改密码、登录设备，以及两步验证的启用、恢复码和关闭。 */
 export function Security() {
   const [step, setStep] = useState<Step>({ kind: "loading" });
 
@@ -27,8 +28,13 @@ export function Security() {
   }, []);
   useEffect(load, [load]);
 
+  // 密码修改后其他设备会被注销，借此让列表重新加载
+  const [changes, setChanges] = useState(0);
+
   return (
-    <SettingsPage description="两步验证能在密码泄露时保护面板。">
+    <SettingsPage description="管理密码、登录设备和两步验证。">
+      <Password totp={step.kind === "on"} onChanged={() => setChanges((n) => n + 1)} />
+      <Sessions key={changes} />
       {step.kind === "loading" && <p className="text-sm text-muted-foreground">加载中…</p>}
       {step.kind === "error" && <ErrorText>{step.message}</ErrorText>}
       {step.kind === "off" && <Start onSetup={(setup) => setStep({ kind: "scan", setup })} />}

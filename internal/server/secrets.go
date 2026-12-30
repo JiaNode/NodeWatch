@@ -37,12 +37,19 @@ func hashToken(token string) string {
 
 func csrfToken(session string) string { return hashToken("csrf:" + session) }
 
-func HashPassword(password string) (string, error) {
+func checkPasswordRules(password string) error {
 	if utf8.RuneCountInString(password) < MinPasswordLen {
-		return "", fmt.Errorf("密码至少需要 %d 个字符", MinPasswordLen)
+		return fmt.Errorf("密码至少需要 %d 个字符", MinPasswordLen)
 	}
 	if len(password) > maxPasswordLen {
-		return "", errors.New("密码过长")
+		return errors.New("密码过长")
+	}
+	return nil
+}
+
+func HashPassword(password string) (string, error) {
+	if err := checkPasswordRules(password); err != nil {
+		return "", err
 	}
 	salt := make([]byte, 16)
 	rand.Read(salt)

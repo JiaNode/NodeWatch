@@ -263,7 +263,7 @@ func (s *Server) live(w http.ResponseWriter, r *http.Request) {
 	for {
 		if time.Since(checkedAt) >= liveSessionCheck {
 			checkedAt = time.Now()
-			if _, err := s.Store.SessionUsername(hashToken(token), s.Now()); err != nil {
+			if _, err := s.Store.Session(hashToken(token), s.Now()); err != nil {
 				ws.Close(websocket.StatusPolicyViolation, "session expired")
 				return
 			}

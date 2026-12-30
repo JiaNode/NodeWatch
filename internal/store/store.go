@@ -94,6 +94,8 @@ func Open(dir string) (*Store, error) {
 	}
 	for _, c := range [][3]string{{"nodes", "kernel", "TEXT NOT NULL DEFAULT ''"}, {"nodes", "virt", "TEXT NOT NULL DEFAULT ''"}, {"nodes", "cpu_physical", "INTEGER NOT NULL DEFAULT 0"},
 		{"nodes", "auto_region", "TEXT NOT NULL DEFAULT ''"}, {"nodes", "auto_region_source", "TEXT NOT NULL DEFAULT ''"},
+		{"sessions", "public_id", "TEXT NOT NULL DEFAULT ''"}, {"sessions", "created_at", "INTEGER NOT NULL DEFAULT 0"}, {"sessions", "last_seen", "INTEGER NOT NULL DEFAULT 0"},
+		{"sessions", "ip", "TEXT NOT NULL DEFAULT ''"}, {"sessions", "user_agent", "TEXT NOT NULL DEFAULT ''"},
 		{"alert_events", "kind", "TEXT NOT NULL DEFAULT 'offline'"}, {"alert_events", "target", "TEXT NOT NULL DEFAULT ''"}, {"alert_events", "target_name", "TEXT NOT NULL DEFAULT ''"},
 		{"alert_events", "value", "REAL NOT NULL DEFAULT 0"}, {"alert_events", "threshold", "REAL NOT NULL DEFAULT 0"}} {
 		if err := addColumn(db, c[0], c[1], c[2]); err != nil {
@@ -101,7 +103,7 @@ func Open(dir string) (*Store, error) {
 			return nil, err
 		}
 	}
-	if _, err := db.Exec(alertIndexes); err != nil {
+	if _, err := db.Exec(alertIndexes + `UPDATE sessions SET public_id = lower(hex(randomblob(12))) WHERE public_id = '';`); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -180,24 +182,6 @@ func (s *Store) User(username string) (User, error) {
 	err := s.db.QueryRow(`SELECT id, username, password_hash FROM users WHERE username = ?`, username).
 		Scan(&u.ID, &u.Username, &u.PasswordHash)
 	return u, notFound(err)
-}
-
-func (s *Store) CreateSession(tokenHash string, userID int64, now, expires time.Time) error {
-	return s.tx(func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`DELETE FROM sessions WHERE expires_at <= ?`, now.Unix()); err != nil {
-			return err
-		}
-		_, err := tx.Exec(`INSERT INTO sessions(token_hash, user_id, expires_at) VALUES(?, ?, ?)`,
-			tokenHash, userID, expires.Unix())
-		return err
-	})
-}
-
-func (s *Store) SessionUsername(tokenHash string, now time.Time) (string, error) {
-	var name string
-	err := s.db.QueryRow(`SELECT u.username FROM sessions s JOIN users u ON u.id = s.user_id
-		WHERE s.token_hash = ? AND s.expires_at > ?`, tokenHash, now.Unix()).Scan(&name)
-	return name, notFound(err)
 }
 
 func (s *Store) DeleteSession(tokenHash string) error {
