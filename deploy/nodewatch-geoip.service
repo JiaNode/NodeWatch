@@ -1,0 +1,23 @@
+[Unit]
+Description=Update NodeWatch IP country database
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=nodewatch-server
+Group=nodewatch-server
+# 需要代理时，在 server.env 中设置 HTTPS_PROXY
+EnvironmentFile=/etc/nodewatch/server.env
+ExecStart=/usr/local/bin/nodewatch-server update-geoip -data /var/lib/nodewatch-server
+StateDirectory=nodewatch-server
+StateDirectoryMode=0700
+UMask=0077
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX

@@ -1,0 +1,45 @@
+[Unit]
+Description=NodeWatch agent
+Wants=network-online.target
+After=network-online.target
+# 尚未注册时不启动，避免反复重启
+ConditionPathExists=/var/lib/nodewatch-agent/agent.json
+
+[Service]
+User=nodewatch-agent
+Group=nodewatch-agent
+ExecStart=/usr/local/bin/nodewatch-agent run -config /var/lib/nodewatch-agent/agent.json
+Restart=on-failure
+RestartSec=5
+StateDirectory=nodewatch-agent
+StateDirectoryMode=0700
+UMask=0077
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+# 不要加 ProcSubset=pid：agent 需要读取 /proc/stat、/proc/meminfo 等文件
+# noaccess：能数出进程数量，但读不到其他用户进程的命令行等信息
+ProtectProc=noaccess
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

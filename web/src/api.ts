@@ -1,0 +1,303 @@
+export interface Metrics {
+  cpu: number | null;
+  load1: number | null;
+  load5: number | null;
+  load15: number | null;
+  swap_used: number;
+  swap_total: number;
+  mem_used: number;
+  mem_total: number;
+  disk_used: number;
+  disk_total: number;
+  net_rx_total: number;
+  net_tx_total: number;
+  uptime: number;
+  tcp: number | null;
+  udp: number | null;
+  processes: number | null;
+  temp: number | null;
+  gpus: Gpu[] | null;
+}
+
+export interface Gpu {
+  name: string;
+  usage: number | null;
+  mem_used: number;
+  mem_total: number;
+  temp: number | null;
+}
+
+export interface Latency {
+  probe_id: number;
+  name: string;
+  ms: number | null;
+  loss: number;
+  error: "" | "dns" | "blocked" | "refused" | "timeout";
+  avg_1h: number | null;
+  min_1h: number | null;
+  max_1h: number | null;
+  tail_1h: number | null;
+  loss_1h: number | null;
+}
+
+export interface Probe {
+  id: number;
+  name: string;
+  host: string;
+  port: number;
+  all_nodes: boolean;
+  node_ids: string[];
+}
+
+export interface LatencyHistory {
+  from: number;
+  to: number;
+  step: number;
+  probes: { id: number; name: string; host: string; port: number; points: { ts: number; ms: number | null; loss: number }[] }[];
+}
+
+export interface TrafficHistory {
+  days: { day: string; rx: number; tx: number }[];
+  period_start: string;
+  next_reset: string;
+}
+
+export interface NodeMeta {
+  group: string;
+  note: string;
+  public_note: string;
+  region: string;
+  tags: string[];
+  price: string;
+  price_amount: number;
+  currency: string;
+  cycle_days: number;
+  auto_renewal: boolean;
+  expires_on: string;
+  sort: number;
+  public: boolean;
+  traffic_limit: number;
+  traffic_mode: "sum" | "out" | "max";
+  reset_day: number;
+}
+
+export interface Node {
+  id: string;
+  name: string;
+  online: boolean;
+  host: {
+    hostname: string;
+    os: string;
+    platform: string;
+    arch: string;
+    cpu_model: string;
+    cpu_cores: number;
+    cpu_physical_cores: number;
+    kernel: string;
+    virt: string;
+    agent_version: string;
+  };
+  created_at: number;
+  last_seen: number;
+  metrics: Metrics | null;
+  sampled_at: number;
+  ip: string;
+  latency: Latency[];
+  rx_rate: number;
+  tx_rate: number;
+  meta: NodeMeta;
+  region: string;
+  region_source: "" | "manual" | "db-ip" | "maxmind" | "other";
+  traffic_rx: number;
+  traffic_tx: number;
+  traffic_used: number;
+}
+
+export interface PublicStatus {
+  title: string;
+  nodes: {
+    name: string;
+    group: string;
+    note: string;
+    online: boolean;
+    cpu: number | null;
+    mem: number | null;
+    disk: number | null;
+    rx_rate: number;
+    tx_rate: number;
+    uptime: number;
+  }[];
+}
+
+export interface StatusPageSettings {
+  enabled: boolean;
+  title: string;
+}
+
+export interface ApiKey {
+  id: number;
+  name: string;
+  scopes: string[];
+  allowed_ips: string[];
+  expires_at: number;
+  last_used_at: number;
+  last_used_ip: string;
+}
+
+export interface NewApiKey {
+  name: string;
+  scopes: string[];
+  allowed_ips: string[];
+  days: number;
+  password: string;
+  code: string;
+}
+
+export interface Session {
+  username: string;
+  csrf_token: string;
+}
+
+export interface EnrollCode {
+  code: string;
+  expires_at: number;
+  server: string;
+}
+
+export interface TotpStatus {
+  enabled: boolean;
+  recovery_left: number;
+}
+
+export interface TotpSetup {
+  secret: string;
+  uri: string;
+}
+
+export interface RecoveryCodes {
+  recovery_codes: string[];
+}
+
+export interface Point {
+  ts: number;
+  cpu: number | null;
+  load1: number | null;
+  mem_used: number | null;
+  mem_total: number | null;
+  disk_used: number | null;
+  disk_total: number | null;
+  rx_rate: number | null;
+  tx_rate: number | null;
+}
+
+export interface History {
+  from: number;
+  to: number;
+  step: number;
+  points: Point[];
+}
+
+export type Channel = "telegram" | "webhook";
+
+export interface AlertEvent {
+  id: number;
+  node_name: string;
+  offline_since: number;
+  fired_at: number;
+  resolved_at: number | null;
+}
+
+export interface Alerts {
+  enabled: boolean;
+  grace_sec: number;
+  expiry: boolean;
+  traffic: boolean;
+  telegram: { enabled: boolean; chat_id: string; has_token: boolean };
+  webhook: { enabled: boolean; url_hint: string; has_secret: boolean };
+  backlog: Record<Channel, { pending: number; last_error: string }>;
+  events: AlertEvent[];
+}
+
+/** 密钥字段省略表示保留原值，空字符串表示清除。 */
+export interface AlertsUpdate {
+  password: string;
+  code: string;
+  enabled: boolean;
+  grace_sec: number;
+  expiry: boolean;
+  traffic: boolean;
+  telegram: { enabled: boolean; chat_id: string; token?: string };
+  webhook: { enabled: boolean; url?: string; secret?: string };
+}
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+    readonly reason?: string,
+  ) {
+    super(message);
+  }
+}
+
+let csrf = "";
+
+async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const headers: Record<string, string> = {};
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  if (method !== "GET") headers["X-CSRF-Token"] = csrf;
+  let res: Response;
+  try {
+    res = await fetch(`/api/v1${path}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    throw new ApiError(0, "无法连接面板，请检查网络");
+  }
+  if (!res.ok) {
+    const data = await res.json().catch(() => null);
+    throw new ApiError(res.status, data?.error ?? `请求失败（HTTP ${res.status}）`, data?.reason);
+  }
+  return res.status === 204 ? (undefined as T) : res.json();
+}
+
+async function withSession(request: Promise<Session>): Promise<Session> {
+  const session = await request;
+  csrf = session.csrf_token;
+  return session;
+}
+
+export const api = {
+  session: () => withSession(call("GET", "/session")),
+  login: (username: string, password: string, code: string) =>
+    withSession(call("POST", "/login", { username, password, code })),
+  logout: () => call<void>("POST", "/logout"),
+  totp: () => call<TotpStatus>("GET", "/2fa"),
+  totpSetup: (password: string) => call<TotpSetup>("POST", "/2fa/setup", { password, code: "" }),
+  totpEnable: (code: string) => call<RecoveryCodes>("POST", "/2fa/enable", { code }),
+  totpRecoveryCodes: (password: string, code: string) =>
+    call<RecoveryCodes>("POST", "/2fa/recovery-codes", { password, code }),
+  totpDisable: (password: string, code: string) => call<void>("POST", "/2fa/disable", { password, code }),
+  history: (id: string, from: number, to: number) =>
+    call<History>("GET", `/nodes/${id}/metrics?from=${from}&to=${to}`),
+  latency: (id: string, from: number, to: number) =>
+    call<LatencyHistory>("GET", `/nodes/${id}/latency?from=${from}&to=${to}`),
+  traffic: (id: string, days: number) => call<TrafficHistory>("GET", `/nodes/${id}/traffic?days=${days}`),
+  probes: () => call<{ probes: Probe[]; max: number }>("GET", "/probes"),
+  saveProbe: (probe: Probe) => call<void>(probe.id ? "PUT" : "POST", probe.id ? `/probes/${probe.id}` : "/probes", probe),
+  deleteProbe: (id: number) => call<void>("DELETE", `/probes/${id}`),
+  alerts: () => call<Alerts>("GET", "/alerts"),
+  saveAlerts: (update: AlertsUpdate) => call<void>("PUT", "/alerts", update),
+  testAlert: (channel: Channel) => call<void>("POST", "/alerts/test", { channel }),
+  createEnrollCode: (name: string) => call<EnrollCode>("POST", "/enroll-codes", { name }),
+  update: (id: string, name: string, meta: NodeMeta) => call<void>("PATCH", `/nodes/${id}`, { name, meta }),
+  publicStatus: () => call<PublicStatus>("GET", "/public/status"),
+  statusPage: () => call<StatusPageSettings>("GET", "/status-page"),
+  saveStatusPage: (settings: StatusPageSettings) => call<void>("PUT", "/status-page", settings),
+  apiKeys: async () => (await call<{ keys: ApiKey[] }>("GET", "/api-keys")).keys,
+  createApiKey: async (key: NewApiKey) => (await call<{ key: string }>("POST", "/api-keys", key)).key,
+  deleteApiKey: (id: number) => call<void>("DELETE", `/api-keys/${id}`),
+  remove: (id: string) => call<void>("DELETE", `/nodes/${id}`),
+};

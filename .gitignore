@@ -1,0 +1,11 @@
+/bin/
+/data/
+/web/node_modules/
+/web/dist/
+.DS_Store
+# 本地运行和调试产生的敏感文件
+*.db
+*.db-wal
+*.db-shm
+cookies.txt
+agent.json
