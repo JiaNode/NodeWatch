@@ -5,13 +5,21 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import { type Alerts, type AlertsUpdate, api, type Channel } from "./api";
+import { type AlertEvent, type AlertRule, type Alerts, type AlertsUpdate, api, type Channel, type RuleKind } from "./api";
 import { ErrorText, errorMessage } from "./common";
 import { Actions, Field, Toggle, useSubmit } from "./form";
 import { dateTime, duration } from "./format";
 import { Section, SettingsPage } from "./SettingsPage";
 
 const GRACE = [60, 180, 300, 600, 1800];
+const MINUTES = [1, 3, 5, 10, 15, 30, 60];
+const RULES: { kind: RuleKind; label: string; unit: string; max: number; hint: string }[] = [
+  { kind: "cpu", label: "CPU", unit: "%", max: 100, hint: "使用率持续过高" },
+  { kind: "mem", label: "内存", unit: "%", max: 100, hint: "使用率持续过高" },
+  { kind: "disk", label: "磁盘", unit: "%", max: 100, hint: "使用率持续过高" },
+  { kind: "latency", label: "延迟", unit: "ms", max: 60000, hint: "到任一监测目标的延迟持续过高" },
+  { kind: "loss", label: "丢包", unit: "%", max: 100, hint: "到任一监测目标的平均丢包率过高" },
+];
 
 export function AlertSettings() {
   const [data, setData] = useState<Alerts | null>(null);
@@ -31,7 +39,7 @@ export function AlertSettings() {
   const [saved, setSaved] = useState(false);
 
   return (
-    <SettingsPage description="节点离线、即将到期或流量不足时，通过 Telegram 或 Webhook 通知你。">
+    <SettingsPage description="节点离线、资源或延迟异常、即将到期或流量不足时，通过 Telegram 或 Webhook 通知你。">
       <ErrorText>{error}</ErrorText>
       {!data && !error && <p className="text-sm text-muted-foreground">加载中…</p>}
       {/* key 变化时重建表单，让密钥输入框在保存后清空 */}
@@ -68,6 +76,13 @@ function SettingsForm({ data, saved, onEdit, onSaved }: { data: Alerts; saved: b
       grace_sec: Number(form.get("grace")),
       expiry: form.has("expiry"),
       traffic: form.has("traffic"),
+      rules: Object.fromEntries(
+        RULES.map(({ kind }) => {
+          const on = form.has(kind);
+          const old = data.rules[kind];
+          return [kind, { enabled: on, threshold: on ? Number(form.get(`${kind}_threshold`)) : old.threshold, minutes: on ? Number(form.get(`${kind}_minutes`)) : old.minutes }];
+        }),
+      ) as Record<RuleKind, AlertRule>,
       telegram: { enabled: telegram, chat_id: telegram ? text("chat_id") : data.telegram.chat_id },
       webhook: { enabled: webhook },
     };
@@ -83,7 +98,7 @@ function SettingsForm({ data, saved, onEdit, onSaved }: { data: Alerts; saved: b
   return (
     <form onSubmit={submit} onInput={onEdit} onClick={(e) => (e.target as HTMLElement).closest("[role=switch], [role=checkbox]") && onEdit()} className="grid gap-5">
       <Section title="提醒内容">
-        <Toggle name="enabled" label="启用通知" hint="节点离线和恢复时发送" defaultChecked={data.enabled} />
+        <Toggle name="enabled" label="启用通知" hint="节点离线和恢复时发送；关闭后所有提醒都不发送" defaultChecked={data.enabled} />
         <Field label="离线多久后告警" className="sm:max-w-60">
           <NativeSelect name="grace" defaultValue={data.grace_sec}>
             {grace.map((s) => (
@@ -93,6 +108,12 @@ function SettingsForm({ data, saved, onEdit, onSaved }: { data: Alerts; saved: b
         </Field>
         <Toggle name="expiry" label="到期提醒" hint="到期前 7 天和前 1 天" defaultChecked={data.expiry} />
         <Toggle name="traffic" label="流量提醒" hint="月流量达到 80% 和 100% 时" defaultChecked={data.traffic} />
+      </Section>
+
+      <Section title="资源和延迟告警" description="达到阈值并持续设定的时间后通知一次，恢复正常同样长的时间后再通知一次。对所有节点生效。">
+        {RULES.map((r) => (
+          <RuleFields key={r.kind} {...r} rule={data.rules[r.kind]} />
+        ))}
       </Section>
 
       <Section title="发送方式">
@@ -153,6 +174,30 @@ function SettingsForm({ data, saved, onEdit, onSaved }: { data: Alerts; saved: b
   );
 }
 
+function RuleFields({ kind, label, unit, max, hint, rule }: (typeof RULES)[number] & { rule: AlertRule }) {
+  const [on, setOn] = useState(rule.enabled);
+  const minutes = [...new Set([...MINUTES, rule.minutes])].sort((a, b) => a - b);
+  return (
+    <div className="grid gap-4">
+      <Toggle name={kind} label={label} hint={hint} checked={on} onChange={setOn} />
+      {on && (
+        <div className="grid grid-cols-2 gap-4 sm:max-w-md">
+          <Field label={`${label}阈值（${unit}）`}>
+            <Input name={`${kind}_threshold`} type="number" inputMode="decimal" min={1} max={max} step="any" required defaultValue={rule.threshold} />
+          </Field>
+          <Field label={`${label}持续时间`}>
+            <NativeSelect name={`${kind}_minutes`} defaultValue={rule.minutes}>
+              {minutes.map((m) => (
+                <NativeSelectOption key={m} value={m}>{m === 60 ? "1 小时" : `${m} 分钟`}</NativeSelectOption>
+              ))}
+            </NativeSelect>
+          </Field>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** 显示投递失败，并可用已保存的设置发送测试通知。 */
 function ChannelStatus({ channel, data }: { channel: Channel; data: Alerts }) {
   const [state, setState] = useState<{ kind: "idle" | "busy" | "ok" } | { kind: "error"; message: string }>({ kind: "idle" });
@@ -187,9 +232,16 @@ function ChannelStatus({ channel, data }: { channel: Channel; data: Alerts }) {
   );
 }
 
+function eventLabel(e: AlertEvent) {
+  const rule = RULES.find((r) => r.kind === e.kind);
+  if (!rule) return "离线";
+  const value = rule.unit === "ms" ? `${Math.round(e.value)} ms` : `${Math.floor(e.value * 10) / 10}%`;
+  return `${e.target_name ? `${e.target_name} ` : ""}${rule.label} ${value}`;
+}
+
 function Events({ data }: { data: Alerts }) {
   return (
-    <Section title="最近的离线记录">
+    <Section title="最近的告警记录">
       {!data.events.length ? (
         <p className="text-sm text-muted-foreground">还没有记录。</p>
       ) : (
@@ -197,9 +249,12 @@ function Events({ data }: { data: Alerts }) {
           {data.events.map((e) => (
             <li key={e.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2.5">
               <Badge variant="outline" className={e.resolved_at ? undefined : "border-destructive/40 bg-destructive/10 text-destructive"}>
-                {e.resolved_at ? "已恢复" : "离线中"}
+                {e.resolved_at ? "已恢复" : e.kind === "offline" ? "离线中" : "超限中"}
               </Badge>
-              <span className="min-w-0 flex-1 truncate font-medium">{e.node_name}</span>
+              <span className="min-w-0 flex-1 truncate">
+                <span className="font-medium">{e.node_name}</span>
+                <span className="text-muted-foreground"> · {eventLabel(e)}</span>
+              </span>
               <span className="text-muted-foreground tabular-nums">
                 {dateTime(e.offline_since)}
                 {e.resolved_at && ` · 约 ${duration(e.resolved_at - e.offline_since)}`}

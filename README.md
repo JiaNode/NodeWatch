@@ -234,7 +234,7 @@ ExecStart=/usr/local/bin/nodewatch-agent run -config /var/lib/nodewatch-agent/ag
 
 ## 通知
 
-点“通知”设置，支持离线/恢复、到期（前 7 天和前 1 天）和月流量（80% 和 100%）。到期和流量提醒每个阈值每个周期只发一次。
+点“通知”设置，支持离线/恢复、资源和延迟超限、到期（前 7 天和前 1 天）和月流量（80% 和 100%）。到期和流量提醒每个阈值每个周期只发一次。
 
 ### 离线告警
 
@@ -245,6 +245,17 @@ ExecStart=/usr/local/bin/nodewatch-agent run -config /var/lib/nodewatch-agent/ag
 - 面板重启不会重复通知；重启后会重新等待一个判定周期，避免误报。
 - 面板自身宕机时无法发出告警，重要场景请另外监控面板的 `/healthz`。
 - Telegram 需要代理时，在 `server.env` 中加入 `HTTPS_PROXY=http://代理地址:端口`。
+
+### 资源和延迟告警
+
+可分别为 CPU、内存、磁盘、延迟和丢包设置阈值（1–100%，延迟为 1–60000 毫秒）和持续时间（1–60 分钟），对所有节点生效。默认全部关闭。
+
+- CPU、内存、磁盘和延迟按每分钟的平均值判断：持续时间内每分钟都达到阈值才通知，每分钟都低于阈值才算恢复。短暂的尖峰不会触发。
+- 丢包按持续时间内的平均值判断，降到阈值的一半以下才算恢复。
+- 延迟和丢包对每个监测目标分别判断。目标完全连不上时没有延迟数据，由丢包告警负责，建议两项一起开启。
+- 允许缺少五分之一的数据（例如 10 分钟内缺 2 分钟），再少则不判断，保持原状态。节点离线时也不判断，由离线告警负责。
+- 同一轮的变化合并成一条通知；面板重启不会重复通知。
+- 关闭某项告警，或删除节点、监测目标时，未恢复的记录直接结束，不发送恢复通知。
 
 ### Webhook
 
@@ -262,6 +273,7 @@ ExecStart=/usr/local/bin/nodewatch-agent run -config /var/lib/nodewatch-agent/ag
 
 - `event` 为以下之一：
   - `node.offline`；`node.online`，节点带 `recovered_at`
+  - `node.threshold` 和 `node.threshold_recovered`，节点带 `metric`（`cpu`、`mem`、`disk`、`latency`、`loss`）、`value`（平均值）、`threshold`、`since`，延迟和丢包另有 `target`（目标名称），恢复时另有 `recovered_at`。同一节点有多项变化时会在 `nodes` 中出现多次
   - `node.expiring`，节点带 `expires_on`
   - `node.traffic`，节点带 `traffic_used` 和 `traffic_limit`（字节）
   - `test`

@@ -59,7 +59,14 @@ type messageNode struct {
 	ExpiresOn    string `json:"expires_on,omitempty"`
 	TrafficUsed  uint64 `json:"traffic_used,omitempty"`
 	TrafficLimit uint64 `json:"traffic_limit,omitempty"`
-	days         int
+	// 以下用于资源和延迟告警；同一节点有多项指标变化时会出现多次
+	Metric    string   `json:"metric,omitempty"`
+	Target    string   `json:"target,omitempty"` // 延迟目标的名称
+	Value     *float64 `json:"value,omitempty"`  // 判断时间段内的平均值
+	Threshold float64  `json:"threshold,omitempty"`
+	Since     int64    `json:"since,omitempty"`
+	days      int
+	minutes   int
 }
 
 type notifier struct {

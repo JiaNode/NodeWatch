@@ -92,12 +92,18 @@ func Open(dir string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	for _, c := range [][2]string{{"kernel", "TEXT NOT NULL DEFAULT ''"}, {"virt", "TEXT NOT NULL DEFAULT ''"}, {"cpu_physical", "INTEGER NOT NULL DEFAULT 0"},
-		{"auto_region", "TEXT NOT NULL DEFAULT ''"}, {"auto_region_source", "TEXT NOT NULL DEFAULT ''"}} {
-		if err := addColumn(db, "nodes", c[0], c[1]); err != nil {
+	for _, c := range [][3]string{{"nodes", "kernel", "TEXT NOT NULL DEFAULT ''"}, {"nodes", "virt", "TEXT NOT NULL DEFAULT ''"}, {"nodes", "cpu_physical", "INTEGER NOT NULL DEFAULT 0"},
+		{"nodes", "auto_region", "TEXT NOT NULL DEFAULT ''"}, {"nodes", "auto_region_source", "TEXT NOT NULL DEFAULT ''"},
+		{"alert_events", "kind", "TEXT NOT NULL DEFAULT 'offline'"}, {"alert_events", "target", "TEXT NOT NULL DEFAULT ''"}, {"alert_events", "target_name", "TEXT NOT NULL DEFAULT ''"},
+		{"alert_events", "value", "REAL NOT NULL DEFAULT 0"}, {"alert_events", "threshold", "REAL NOT NULL DEFAULT 0"}} {
+		if err := addColumn(db, c[0], c[1], c[2]); err != nil {
 			db.Close()
 			return nil, err
 		}
+	}
+	if _, err := db.Exec(alertIndexes); err != nil {
+		db.Close()
+		return nil, err
 	}
 	return &Store{db}, nil
 }

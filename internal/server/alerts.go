@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"regexp"
 	"strings"
@@ -27,12 +28,13 @@ const (
 )
 
 type alertSettings struct {
-	Enabled  bool           `json:"enabled"`
-	GraceSec int            `json:"grace_sec"`
-	Expiry   bool           `json:"expiry"`
-	Traffic  bool           `json:"traffic"`
-	Telegram telegramConfig `json:"telegram"`
-	Webhook  webhookConfig  `json:"webhook"`
+	Enabled  bool                  `json:"enabled"`
+	GraceSec int                   `json:"grace_sec"`
+	Expiry   bool                  `json:"expiry"`
+	Traffic  bool                  `json:"traffic"`
+	Telegram telegramConfig        `json:"telegram"`
+	Webhook  webhookConfig         `json:"webhook"`
+	Rules    map[string]metricRule `json:"rules"`
 }
 
 func (a alertSettings) channelEnabled(name string) bool {
@@ -46,7 +48,7 @@ func (a alertSettings) channelEnabled(name string) bool {
 }
 
 func (s *Server) alertSettings() (alertSettings, error) {
-	cfg := alertSettings{GraceSec: defaultGraceSec, Expiry: true, Traffic: true}
+	cfg := alertSettings{GraceSec: defaultGraceSec, Expiry: true, Traffic: true, Rules: defaultRules()}
 	err := s.Store.Setting(alertSettingsKey, &cfg)
 	return cfg, err
 }
@@ -72,6 +74,9 @@ func (s *Server) Start() {
 					slog.Error("统计流量失败", "err", err)
 				} else if err := s.checkReminders(); err != nil {
 					slog.Error("检查到期和流量提醒失败", "err", err)
+				}
+				if err := s.checkThresholds(); err != nil {
+					slog.Error("检查资源和延迟失败", "err", err)
 				}
 			}
 			if now := s.Now(); now.Sub(pruned) >= time.Hour {
@@ -142,15 +147,18 @@ func (s *Server) checkOffline() error {
 	}
 	nodes := s.hub.health()
 	firing := map[string]bool{}
-	var resolved []int64
+	resolved := map[int64]int64{}
 	var recovered, down []messageNode
 	for _, e := range open {
+		if e.Kind != store.AlertOffline {
+			continue
+		}
 		firing[e.NodeID] = true
 		n, exists := nodes[e.NodeID]
 		if !exists {
-			resolved = append(resolved, e.ID) // 节点已删除，静默结束
+			resolved[e.ID] = now.Unix() // 节点已删除，静默结束
 		} else if n.online && now.Sub(n.onlineAt) >= recoverAfter {
-			resolved = append(resolved, e.ID)
+			resolved[e.ID] = now.Unix()
 			recovered = append(recovered, messageNode{ID: n.id, Name: n.name, OfflineSince: e.OfflineSince, RecoveredAt: n.onlineAt.Unix()})
 		}
 	}
@@ -166,7 +174,7 @@ func (s *Server) checkOffline() error {
 			if now.Sub(since) < grace || now.Sub(s.watchFrom) < grace {
 				continue
 			}
-			fired = append(fired, store.AlertEvent{NodeID: id, NodeName: n.name, OfflineSince: n.lastSeen})
+			fired = append(fired, store.AlertEvent{NodeID: id, NodeName: n.name, Kind: store.AlertOffline, OfflineSince: n.lastSeen})
 			down = append(down, messageNode{ID: id, Name: n.name, OfflineSince: n.lastSeen})
 		}
 	}
@@ -205,7 +213,11 @@ func newMessage(event, title string, nodes []messageNode, now time.Time, detail 
 	b.WriteString(title)
 	for i, n := range nodes {
 		if i == maxNamesInText {
-			fmt.Fprintf(&b, "\n…等共 %d 台", len(nodes))
+			unit := "台"
+			if n.Metric != "" {
+				unit = "项" // 同一节点可能有多项指标
+			}
+			fmt.Fprintf(&b, "\n…等共 %d %s", len(nodes), unit)
 			break
 		}
 		fmt.Fprintf(&b, "\n%s（%s）", n.Name, detail(n))
@@ -296,6 +308,7 @@ func (s *Server) getAlerts(w http.ResponseWriter, _ *http.Request, _, _ string) 
 		"grace_sec": cfg.GraceSec,
 		"expiry":    cfg.Expiry,
 		"traffic":   cfg.Traffic,
+		"rules":     cfg.Rules,
 		"telegram":  map[string]any{"enabled": cfg.Telegram.Enabled, "chat_id": cfg.Telegram.ChatID, "has_token": cfg.Telegram.Token != ""},
 		"webhook":   map[string]any{"enabled": cfg.Webhook.Enabled, "url_hint": urlHint(cfg.Webhook.URL), "has_secret": cfg.Webhook.Secret != ""},
 		"backlog":   backlog,
@@ -309,10 +322,11 @@ func (s *Server) putAlerts(w http.ResponseWriter, r *http.Request, _, user strin
 	// 指针字段：省略表示保留原值，空字符串表示清除。
 	var req struct {
 		reauthRequest
-		Enabled  bool `json:"enabled"`
-		GraceSec int  `json:"grace_sec"`
-		Expiry   bool `json:"expiry"`
-		Traffic  bool `json:"traffic"`
+		Enabled  bool                  `json:"enabled"`
+		GraceSec int                   `json:"grace_sec"`
+		Expiry   bool                  `json:"expiry"`
+		Traffic  bool                  `json:"traffic"`
+		Rules    map[string]metricRule `json:"rules"` // 省略的指标保留原值
 		Telegram struct {
 			Enabled bool    `json:"enabled"`
 			ChatID  string  `json:"chat_id"`
@@ -346,6 +360,7 @@ func (s *Server) putAlerts(w http.ResponseWriter, r *http.Request, _, user strin
 			*dst = strings.TrimSpace(*src)
 		}
 	}
+	maps.Copy(cfg.Rules, req.Rules)
 	if msg := s.validateAlerts(cfg); msg != "" {
 		fail(w, http.StatusBadRequest, msg)
 		return
@@ -361,6 +376,9 @@ func (s *Server) putAlerts(w http.ResponseWriter, r *http.Request, _, user strin
 func (s *Server) validateAlerts(c alertSettings) string {
 	if c.GraceSec < minGraceSec || c.GraceSec > maxGraceSec {
 		return "离线判定时间应在 30 秒到 24 小时之间"
+	}
+	if msg := validateRules(c.Rules); msg != "" {
+		return msg
 	}
 	if c.Telegram.Token != "" && !telegramToken.MatchString(c.Telegram.Token) {
 		return "Telegram Bot Token 格式不正确"

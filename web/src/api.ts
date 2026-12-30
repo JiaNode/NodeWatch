@@ -199,9 +199,21 @@ export interface History {
 
 export type Channel = "telegram" | "webhook";
 
+export type RuleKind = "cpu" | "mem" | "disk" | "latency" | "loss";
+
+/** threshold 的单位是百分比，延迟为毫秒。 */
+export interface AlertRule {
+  enabled: boolean;
+  threshold: number;
+  minutes: number;
+}
+
 export interface AlertEvent {
   id: number;
   node_name: string;
+  kind: "offline" | RuleKind;
+  target_name: string;
+  value: number;
   offline_since: number;
   fired_at: number;
   resolved_at: number | null;
@@ -212,6 +224,7 @@ export interface Alerts {
   grace_sec: number;
   expiry: boolean;
   traffic: boolean;
+  rules: Record<RuleKind, AlertRule>;
   telegram: { enabled: boolean; chat_id: string; has_token: boolean };
   webhook: { enabled: boolean; url_hint: string; has_secret: boolean };
   backlog: Record<Channel, { pending: number; last_error: string }>;
@@ -226,6 +239,7 @@ export interface AlertsUpdate {
   grace_sec: number;
   expiry: boolean;
   traffic: boolean;
+  rules: Record<RuleKind, AlertRule>;
   telegram: { enabled: boolean; chat_id: string; token?: string };
   webhook: { enabled: boolean; url?: string; secret?: string };
 }
