@@ -283,6 +283,23 @@ ExecStart=/usr/local/bin/nodewatch-agent run -config /var/lib/nodewatch-agent/ag
 
 Bot Token、Webhook 地址和签名密钥在数据库中是明文，接口不会返回它们。
 
+## 日志
+
+侧栏“日志”显示以下内容，可按类别、级别和关键词筛选：
+
+| 类别 | 内容 |
+|---|---|
+| 登录与安全 | 登录成功和失败、退出、重新验证身份失败、两步验证和 API Key 的变化、注册码无效、命令行重置密码 |
+| 操作 | 编辑和删除节点、生成注册码、修改通知、监测目标和状态页，以及由谁（用户或 API Key）、从哪个 IP 发起 |
+| 节点 | 注册、上线、断开 |
+| 系统 | 面板启动和停止、通知发送失败、内部错误 |
+
+- 保留 90 天；每个类别的每个级别最多 5000 条，超出时删除最早的。
+- 10 分钟内重复的警告、错误和节点事件合并成一条并计数，管理操作始终逐条记录。
+- 不记录密码、验证码、密钥、Webhook 地址，以及登录失败时输入的用户名。
+- 日志不能在面板里修改或删除。能读写服务器上数据库文件的人仍可改动它，需要防篡改时请把系统日志转存到别处。
+- 同样的内容也会输出到标准输出，用 systemd 部署时可运行 `journalctl -u nodewatch-server -f` 查看。agent 的日志只在各自的机器上。
+
 ## API
 
 以下示例中 `$BASE` 为面板地址（与 `-public-url` 一致），例如 `http://localhost:8090`。响应均为 JSON，出错时为 `{"error": "说明"}`。
@@ -368,6 +385,7 @@ curl "$BASE/api/v1/public/status"    # 状态页未开启时返回 404
 | `PATCH`、`DELETE /api/v1/nodes/{id}` | 修改名称和信息、删除并吊销 | 会话或 `nodes:write` |
 | `POST /api/v1/enroll-codes` | 生成一次性注册码（10 分钟） | 会话或 `nodes:write` |
 | `GET`、`POST /api/v1/api-keys`，`DELETE /api/v1/api-keys/{id}` | 管理 API Key | 会话；创建需再次输入密码 |
+| `GET /api/v1/logs?category=&problems=1&q=&before=&limit=` | 日志，从新到旧；`category` 为 `auth`、`action`、`node`、`system`，`before` 传上一页最后一条的 `id`，`limit` 最多 200 | 会话 |
 | `GET`、`PUT /api/v1/status-page` | 状态页设置 | 会话 |
 | `GET /api/v1/public/status` | 公开状态页数据 | 无，未开启时返回 404 |
 | `WS /api/v1/live` | 实时快照 | 会话 + Origin |
@@ -378,7 +396,7 @@ curl "$BASE/api/v1/public/status"    # 状态页未开启时返回 404
 
 修改通知渠道（Telegram / Webhook）需要重新输入密码（启用两步验证时还需验证码），防止会话被盗后被用来转移告警或滥用已存密钥签名。
 
-API Key 不能管理账号、两步验证、通知、延迟监测目标、状态页或其他 API Key。`nodes:write` 可以删除节点，也可以通过修改 `meta.public` 让节点显示在已开启的公开状态页上，请只在需要时授予。使用反向代理时必须加 `-trust-proxy`，IP 白名单才能识别真实来源。
+API Key 不能管理账号、两步验证、通知、延迟监测目标、状态页或其他 API Key，也不能查看日志。`nodes:write` 可以删除节点，也可以通过修改 `meta.public` 让节点显示在已开启的公开状态页上，请只在需要时授予。使用反向代理时必须加 `-trust-proxy`，IP 白名单才能识别真实来源。
 
 ### 节点字段
 

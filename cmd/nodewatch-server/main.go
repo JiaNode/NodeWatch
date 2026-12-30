@@ -163,8 +163,16 @@ func setPassword(args []string) error {
 	if err := st.SetPassword(*username, hash); err != nil {
 		return err
 	}
+	recordCLI(st, store.LogWarn, *username, "通过命令行设置密码，已注销全部会话并吊销所有 API Key")
 	fmt.Printf("已设置 %s 的密码，该账号的旧会话已全部注销，所有 API Key 已吊销。\n", *username)
 	return nil
+}
+
+// recordCLI 让命令行上的账号改动也出现在面板日志里；失败时只提示，不影响已完成的操作。
+func recordCLI(st *store.Store, level, username, message string) {
+	if err := st.AddLog(store.Log{Level: level, Category: store.LogAuth, Actor: username, Message: message}, time.Now()); err != nil {
+		fmt.Fprintln(os.Stderr, "写入日志失败：", err)
+	}
 }
 
 // disable2FA 是最后的找回手段：能执行它的人本来就能读写数据库。
@@ -187,6 +195,7 @@ func disable2FA(args []string) error {
 	if err := st.DisableTOTP(user.ID); err != nil {
 		return err
 	}
+	recordCLI(st, store.LogWarn, *username, "通过命令行关闭两步验证")
 	fmt.Printf("已关闭 %s 的两步验证，请登录后尽快重新启用。\n", *username)
 	return nil
 }

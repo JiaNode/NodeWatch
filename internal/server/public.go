@@ -1,7 +1,6 @@
 package server
 
 import (
-	"log/slog"
 	"net/http"
 	"unicode/utf8"
 )
@@ -45,7 +44,7 @@ func percent(used, total uint64) *float64 {
 func (s *Server) publicStatus(w http.ResponseWriter, _ *http.Request) {
 	page, err := s.statusPage()
 	if err != nil {
-		internal(w, err)
+		s.internal(w, err)
 		return
 	}
 	if !page.Enabled {
@@ -71,7 +70,7 @@ func (s *Server) publicStatus(w http.ResponseWriter, _ *http.Request) {
 func (s *Server) getStatusPage(w http.ResponseWriter, _ *http.Request, _, _ string) {
 	page, err := s.statusPage()
 	if err != nil {
-		internal(w, err)
+		s.internal(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, page)
@@ -87,10 +86,19 @@ func (s *Server) putStatusPage(w http.ResponseWriter, r *http.Request, _, user s
 		fail(w, http.StatusBadRequest, "标题长度应为 1–64 个字符")
 		return
 	}
-	if err := s.Store.SetSetting(statusPageKey, page); err != nil {
-		internal(w, err)
+	old, err := s.statusPage()
+	if err != nil {
+		s.internal(w, err)
 		return
 	}
-	slog.Info("状态页设置已更新", "user", user, "enabled", page.Enabled)
+	if err := s.Store.SetSetting(statusPageKey, page); err != nil {
+		s.internal(w, err)
+		return
+	}
+	change := "修改公开状态页标题"
+	if page.Enabled != old.Enabled {
+		change = map[bool]string{true: "开启", false: "关闭"}[page.Enabled] + "公开状态页"
+	}
+	s.audit(r, user, change)
 	w.WriteHeader(http.StatusNoContent)
 }

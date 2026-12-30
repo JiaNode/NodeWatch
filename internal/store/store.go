@@ -88,7 +88,7 @@ func Open(dir string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1) // SQLite 单写者；这个规模下单连接最简单可靠
-	if _, err := db.Exec(schema + totpSchema + historySchema + alertSchema + nodeInfoSchema + apiKeySchema + latencySchema); err != nil {
+	if _, err := db.Exec(schema + totpSchema + historySchema + alertSchema + nodeInfoSchema + apiKeySchema + latencySchema + logSchema); err != nil {
 		db.Close()
 		return nil, err
 	}

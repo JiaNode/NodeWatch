@@ -1,7 +1,6 @@
 package server
 
 import (
-	"log/slog"
 	"net/http"
 	"slices"
 	"strconv"
@@ -120,7 +119,7 @@ func (s *Server) saveHistory(all bool) {
 		return
 	}
 	if err := s.Store.SaveHistory(buckets); err != nil {
-		slog.Error("保存历史数据失败，稍后重试", "err", err)
+		s.logError("保存历史数据失败，稍后重试", err)
 		s.hub.putBack(buckets)
 	}
 }
@@ -172,7 +171,7 @@ func (s *Server) nodeHistory(w http.ResponseWriter, r *http.Request, _, _ string
 	}
 	points, err := s.Store.History(q.id, q.from, q.to, q.step, q.base)
 	if err != nil {
-		internal(w, err)
+		s.internal(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"from": q.from, "to": q.to, "step": q.step, "points": points})

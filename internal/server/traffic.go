@@ -1,7 +1,6 @@
 package server
 
 import (
-	"log/slog"
 	"net/http"
 	"strconv"
 	"time"
@@ -101,7 +100,7 @@ func (s *Server) saveTraffic() {
 		return
 	}
 	if err := s.Store.SaveTraffic(updates); err != nil {
-		slog.Error("保存流量失败，稍后重试", "err", err)
+		s.logError("保存流量失败，稍后重试", err)
 		s.hub.putBackTraffic(updates)
 	}
 }
@@ -157,7 +156,7 @@ func (s *Server) nodeTraffic(w http.ResponseWriter, r *http.Request, _, _ string
 	first := noon.AddDate(0, 0, 1-days)
 	data, err := s.Store.NodeTraffic(id, dayKey(first))
 	if err != nil {
-		internal(w, err)
+		s.internal(w, err)
 		return
 	}
 	out := make([]dayTraffic, 0, days)

@@ -10,7 +10,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -110,12 +109,12 @@ func (s *Server) useSecondFactor(userID int64, t store.TOTP, code string) (bool,
 }
 
 // loginSecondFactor 在密码正确之后调用；返回 false 时已写好响应。
-func (s *Server) loginSecondFactor(w http.ResponseWriter, user store.User, code, ip string) bool {
+func (s *Server) loginSecondFactor(w http.ResponseWriter, r *http.Request, user store.User, code string) bool {
 	t, err := s.Store.TOTP(user.ID)
 	if errors.Is(err, store.ErrNotFound) || (err == nil && !t.Enabled) {
 		return true
 	} else if err != nil {
-		internal(w, err)
+		s.internal(w, err)
 		return false
 	}
 	if code == "" {
@@ -130,11 +129,11 @@ func (s *Server) loginSecondFactor(w http.ResponseWriter, user store.User, code,
 	}
 	ok, err := s.useSecondFactor(user.ID, t, code)
 	if err != nil {
-		internal(w, err)
+		s.internal(w, err)
 		return false
 	}
 	if !ok {
-		slog.Warn("两步验证失败", "user", user.Username, "ip", ip)
+		s.security(r, store.LogWarn, user.Username, "登录失败：密码正确，但验证码错误或已使用")
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "验证码错误或已使用", "reason": "totp_required"})
 		return false
 	}
@@ -161,7 +160,7 @@ func (s *Server) reauthWith(w http.ResponseWriter, r *http.Request, username str
 	var none store.TOTP
 	user, err := s.Store.User(username)
 	if err != nil {
-		internal(w, err)
+		s.internal(w, err)
 		return user, none, false
 	}
 	if !s.reauthLimit.allow(userKey(user.ID)) {
@@ -169,21 +168,23 @@ func (s *Server) reauthWith(w http.ResponseWriter, r *http.Request, username str
 		return user, none, false
 	}
 	if !s.checkPassword(r.Context(), user.PasswordHash, req.Password) {
+		s.security(r, store.LogWarn, username, "重新验证身份失败：密码错误")
 		fail(w, http.StatusForbidden, "密码错误")
 		return user, none, false
 	}
 	t, err := s.Store.TOTP(user.ID)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		internal(w, err)
+		s.internal(w, err)
 		return user, none, false
 	}
 	if t.Enabled {
 		ok, err := s.useSecondFactor(user.ID, t, req.Code)
 		if err != nil {
-			internal(w, err)
+			s.internal(w, err)
 			return user, none, false
 		}
 		if !ok {
+			s.security(r, store.LogWarn, username, "重新验证身份失败：验证码错误或已使用")
 			fail(w, http.StatusForbidden, "验证码错误或已使用")
 			return user, none, false
 		}
@@ -195,12 +196,12 @@ func (s *Server) reauthWith(w http.ResponseWriter, r *http.Request, username str
 func (s *Server) totpStatus(w http.ResponseWriter, _ *http.Request, _, username string) {
 	user, err := s.Store.User(username)
 	if err != nil {
-		internal(w, err)
+		s.internal(w, err)
 		return
 	}
 	t, err := s.Store.TOTP(user.ID)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		internal(w, err)
+		s.internal(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"enabled": t.Enabled, "recovery_left": t.RecoveryLeft})
@@ -218,7 +219,7 @@ func (s *Server) totpSetup(w http.ResponseWriter, r *http.Request, _, username s
 		fail(w, http.StatusConflict, "两步验证已经启用")
 		return
 	} else if err != nil {
-		internal(w, err)
+		s.internal(w, err)
 		return
 	}
 	_, host, _ := strings.Cut(s.Origin, "://")
@@ -239,7 +240,7 @@ func (s *Server) totpEnable(w http.ResponseWriter, r *http.Request, token, usern
 	}
 	user, err := s.Store.User(username)
 	if err != nil {
-		internal(w, err)
+		s.internal(w, err)
 		return
 	}
 	t, err := s.Store.TOTP(user.ID)
@@ -247,7 +248,7 @@ func (s *Server) totpEnable(w http.ResponseWriter, r *http.Request, token, usern
 		fail(w, http.StatusConflict, "没有待启用的两步验证，请重新开始")
 		return
 	} else if err != nil {
-		internal(w, err)
+		s.internal(w, err)
 		return
 	}
 	if !s.totpLimit.allow(userKey(user.ID)) {
@@ -265,11 +266,11 @@ func (s *Server) totpEnable(w http.ResponseWriter, r *http.Request, token, usern
 		fail(w, http.StatusConflict, "两步验证状态已改变，请重新开始")
 		return
 	} else if err != nil {
-		internal(w, err)
+		s.internal(w, err)
 		return
 	}
 	s.totpLimit.reset(userKey(user.ID))
-	slog.Info("已启用两步验证", "user", username)
+	s.security(r, store.LogInfo, username, "启用两步验证")
 	writeJSON(w, http.StatusOK, map[string]any{"recovery_codes": codes})
 }
 
@@ -284,10 +285,10 @@ func (s *Server) totpRecoveryCodes(w http.ResponseWriter, r *http.Request, _, us
 	}
 	codes, hashes := newRecoveryCodes()
 	if err := s.Store.ReplaceRecoveryCodes(user.ID, hashes); err != nil {
-		internal(w, err)
+		s.internal(w, err)
 		return
 	}
-	slog.Info("已重新生成恢复码", "user", username)
+	s.security(r, store.LogInfo, username, "重新生成两步验证恢复码")
 	writeJSON(w, http.StatusOK, map[string]any{"recovery_codes": codes})
 }
 
@@ -297,9 +298,9 @@ func (s *Server) totpDisable(w http.ResponseWriter, r *http.Request, _, username
 		return
 	}
 	if err := s.Store.DisableTOTP(user.ID); err != nil {
-		internal(w, err)
+		s.internal(w, err)
 		return
 	}
-	slog.Warn("已关闭两步验证", "user", username)
+	s.security(r, store.LogWarn, username, "关闭两步验证")
 	w.WriteHeader(http.StatusNoContent)
 }

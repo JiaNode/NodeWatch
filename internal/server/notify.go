@@ -30,6 +30,8 @@ const (
 
 var channels = []string{channelTelegram, channelWebhook}
 
+var channelNames = map[string]string{channelTelegram: "Telegram", channelWebhook: "Webhook"}
+
 type telegramConfig struct {
 	Enabled bool   `json:"enabled"`
 	Token   string `json:"token"`

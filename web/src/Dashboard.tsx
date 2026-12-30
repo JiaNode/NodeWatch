@@ -1,4 +1,4 @@
-import { ActivityIcon, BellIcon, ChevronsUpDownIcon, GlobeIcon, KeyRoundIcon, LogOutIcon, PlusIcon, SearchIcon, ServerIcon, ShieldIcon } from "lucide-react";
+import { ActivityIcon, BellIcon, ChevronsUpDownIcon, GlobeIcon, KeyRoundIcon, LogOutIcon, PlusIcon, ScrollTextIcon, SearchIcon, ServerIcon, ShieldIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -26,6 +26,7 @@ import { ApiKeys } from "./ApiKeys";
 import { ApiError, api, type Node } from "./api";
 import { errorMessage, Logo, ThemeMenu } from "./common";
 import { AddNode, DeleteNode, EditNode } from "./dialogs";
+import { Logs } from "./Logs";
 import { NodeDetail } from "./NodeDetail";
 import { Nodes } from "./Nodes";
 import { Probes } from "./Probes";
@@ -49,6 +50,7 @@ const NAV: { label: string; items: { page: Page; title: string; icon: typeof Ser
     items: [
       { page: "keys", title: "API Key", icon: KeyRoundIcon },
       { page: "security", title: "安全", icon: ShieldIcon },
+      { page: "logs", title: "日志", icon: ScrollTextIcon },
     ],
   },
 ];
@@ -106,6 +108,9 @@ export function Dashboard({ username, onSignedOut }: { username: string; onSigne
       break;
     case "security":
       content = <Security />;
+      break;
+    case "logs":
+      content = <Logs />;
   }
 
   return (

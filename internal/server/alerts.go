@@ -56,8 +56,10 @@ func (s *Server) alertSettings() (alertSettings, error) {
 // Start 启动后台任务：保存历史、检查离线、投递通知、清理过期数据。
 func (s *Server) Start() {
 	if err := s.refreshUsage(); err != nil {
-		slog.Error("统计流量失败", "err", err)
+		s.logError("统计流量失败", err)
 	}
+	s.started = true
+	s.systemLog(store.LogInfo, "面板已启动")
 	s.loops.Add(2)
 	go func() {
 		defer s.loops.Done()
@@ -65,24 +67,24 @@ func (s *Server) Start() {
 		s.every(func() {
 			s.saveHistory(false)
 			if err := s.checkOffline(); err != nil {
-				slog.Error("离线检查失败", "err", err)
+				s.logError("离线检查失败", err)
 			}
 			if now := s.Now(); now.Sub(minute) >= time.Minute {
 				minute = now
 				s.saveTraffic()
 				if err := s.refreshUsage(); err != nil {
-					slog.Error("统计流量失败", "err", err)
+					s.logError("统计流量失败", err)
 				} else if err := s.checkReminders(); err != nil {
-					slog.Error("检查到期和流量提醒失败", "err", err)
+					s.logError("检查到期和流量提醒失败", err)
 				}
 				if err := s.checkThresholds(); err != nil {
-					slog.Error("检查资源和延迟失败", "err", err)
+					s.logError("检查资源和延迟失败", err)
 				}
 			}
 			if now := s.Now(); now.Sub(pruned) >= time.Hour {
 				pruned = now
 				if err := s.Store.Prune(now); err != nil {
-					slog.Error("清理过期数据失败", "err", err)
+					s.logError("清理过期数据失败", err)
 				}
 			}
 		})
@@ -91,7 +93,7 @@ func (s *Server) Start() {
 		defer s.loops.Done()
 		s.every(func() {
 			if err := s.deliver(); err != nil {
-				slog.Error("处理待发送通知失败", "err", err)
+				s.logError("处理待发送通知失败", err)
 			}
 		})
 	}()
@@ -268,10 +270,10 @@ func (s *Server) deliver() error {
 		case sendErr == nil:
 			err = s.Store.DeleteDelivery(d.ID)
 		case now.Sub(time.Unix(d.CreatedAt, 0)) >= giveUpAfter:
-			slog.Error("通知多次发送失败，已放弃", "channel", d.Channel, "err", sendErr)
+			s.logError(channelNames[d.Channel]+" 通知多次发送失败，已放弃", sendErr)
 			err = s.Store.DeleteDelivery(d.ID)
 		default:
-			slog.Warn("通知发送失败，稍后重试", "channel", d.Channel, "attempt", d.Attempts+1, "err", sendErr)
+			s.systemLog(store.LogWarn, channelNames[d.Channel]+" 通知发送失败，稍后重试："+sendErr.Error())
 			backoff := min(30*time.Second<<min(d.Attempts, 10), maxRetryBackoff)
 			err = s.Store.RetryDelivery(d.ID, now.Add(backoff), cleanText(sendErr.Error(), 300))
 		}
@@ -287,18 +289,18 @@ func (s *Server) deliver() error {
 func (s *Server) getAlerts(w http.ResponseWriter, _ *http.Request, _, _ string) {
 	cfg, err := s.alertSettings()
 	if err != nil {
-		internal(w, err)
+		s.internal(w, err)
 		return
 	}
 	events, err := s.Store.RecentAlerts(50)
 	if err != nil {
-		internal(w, err)
+		s.internal(w, err)
 		return
 	}
 	backlog := map[string]store.ChannelBacklog{}
 	for _, ch := range channels {
 		if backlog[ch], err = s.Store.Backlog(ch); err != nil {
-			internal(w, err)
+			s.internal(w, err)
 			return
 		}
 	}
@@ -349,9 +351,11 @@ func (s *Server) putAlerts(w http.ResponseWriter, r *http.Request, _, user strin
 	defer s.settingsMu.Unlock()
 	cfg, err := s.alertSettings()
 	if err != nil {
-		internal(w, err)
+		s.internal(w, err)
 		return
 	}
+	old := cfg
+	old.Rules = maps.Clone(cfg.Rules)
 	cfg.Enabled, cfg.GraceSec, cfg.Expiry, cfg.Traffic = req.Enabled, req.GraceSec, req.Expiry, req.Traffic
 	cfg.Telegram.Enabled, cfg.Telegram.ChatID = req.Telegram.Enabled, strings.TrimSpace(req.Telegram.ChatID)
 	cfg.Webhook.Enabled = req.Webhook.Enabled
@@ -366,10 +370,10 @@ func (s *Server) putAlerts(w http.ResponseWriter, r *http.Request, _, user strin
 		return
 	}
 	if err := s.Store.SetSetting(alertSettingsKey, cfg); err != nil {
-		internal(w, err)
+		s.internal(w, err)
 		return
 	}
-	slog.Info("告警设置已更新", "user", user, "enabled", cfg.Enabled, "telegram", cfg.Telegram.Enabled, "webhook", cfg.Webhook.Enabled)
+	s.audit(r, user, "保存通知设置："+describeAlertChange(old, cfg))
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -398,7 +402,7 @@ func (s *Server) validateAlerts(c alertSettings) string {
 }
 
 // testAlert 用已保存的设置立即发送一条测试通知。
-func (s *Server) testAlert(w http.ResponseWriter, r *http.Request, _, _ string) {
+func (s *Server) testAlert(w http.ResponseWriter, r *http.Request, _, user string) {
 	var req struct {
 		Channel string `json:"channel"`
 	}
@@ -407,7 +411,7 @@ func (s *Server) testAlert(w http.ResponseWriter, r *http.Request, _, _ string) 
 	}
 	cfg, err := s.alertSettings()
 	if err != nil {
-		internal(w, err)
+		s.internal(w, err)
 		return
 	}
 	if !cfg.channelEnabled(req.Channel) {
@@ -416,8 +420,10 @@ func (s *Server) testAlert(w http.ResponseWriter, r *http.Request, _, _ string) 
 	}
 	m := newMessage("test", "✅ NodeWatch 测试通知", []messageNode{}, s.Now(), nil)
 	if err := s.notify.send(r.Context(), req.Channel, cfg, m); err != nil {
+		s.systemLog(store.LogWarn, channelNames[req.Channel]+" 测试通知发送失败："+err.Error())
 		fail(w, http.StatusBadGateway, "发送失败："+err.Error())
 		return
 	}
+	s.audit(r, user, "发送 "+channelNames[req.Channel]+" 测试通知")
 	w.WriteHeader(http.StatusNoContent)
 }

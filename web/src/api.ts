@@ -244,6 +244,20 @@ export interface AlertsUpdate {
   webhook: { enabled: boolean; url?: string; secret?: string };
 }
 
+export type LogCategory = "auth" | "action" | "node" | "system";
+
+export interface LogEntry {
+  id: number;
+  first_at: number;
+  ts: number;
+  level: "info" | "warn" | "error";
+  category: LogCategory;
+  actor: string;
+  ip: string;
+  message: string;
+  count: number;
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -304,6 +318,14 @@ export const api = {
   deleteProbe: (id: number) => call<void>("DELETE", `/probes/${id}`),
   alerts: () => call<Alerts>("GET", "/alerts"),
   saveAlerts: (update: AlertsUpdate) => call<void>("PUT", "/alerts", update),
+  logs: ({ category, problems, query, before }: { category: LogCategory | ""; problems: boolean; query: string; before?: number }) => {
+    const q = new URLSearchParams();
+    if (category) q.set("category", category);
+    if (problems) q.set("problems", "1");
+    if (query) q.set("q", query);
+    if (before) q.set("before", String(before));
+    return call<{ logs: LogEntry[]; more: boolean }>("GET", `/logs?${q}`);
+  },
   testAlert: (channel: Channel) => call<void>("POST", "/alerts/test", { channel }),
   createEnrollCode: (name: string) => call<EnrollCode>("POST", "/enroll-codes", { name }),
   update: (id: string, name: string, meta: NodeMeta) => call<void>("PATCH", `/nodes/${id}`, { name, meta }),

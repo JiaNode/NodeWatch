@@ -2,7 +2,6 @@ package server
 
 import (
 	"errors"
-	"log/slog"
 	"net/http"
 	"net/netip"
 	"slices"
@@ -46,12 +45,14 @@ func (s *Server) allow(scope string, next adminHandler) http.HandlerFunc {
 			fail(w, http.StatusUnauthorized, "API Key 无效或已过期")
 			return
 		} else if err != nil {
-			internal(w, err)
+			s.internal(w, err)
 			return
 		}
 		ip := s.clientIP(r)
 		if !ipAllowed(k.AllowedIPs, ip) {
-			slog.Warn("API Key 来源 IP 不在白名单", "key", k.Name, "ip", ip)
+			if s.keyLogLimit.allow(strconv.FormatInt(k.ID, 10) + " " + s.limitKey(r)) {
+				s.security(r, store.LogWarn, "api-key:"+k.Name, "API Key 请求被拒绝：来源 IP 不在白名单")
+			}
 			fail(w, http.StatusForbidden, "当前 IP 不允许使用这个 API Key")
 			return
 		}
@@ -61,7 +62,7 @@ func (s *Server) allow(scope string, next adminHandler) http.HandlerFunc {
 		}
 		if now.Unix()-k.LastUsedAt >= 60 || k.LastUsedIP != ip {
 			if err := s.Store.TouchAPIKey(k.ID, ip, now); err != nil {
-				slog.Error("更新 API Key 使用记录失败", "err", err)
+				s.logError("更新 API Key 使用记录失败", err)
 			}
 		}
 		next(w, r, "", "api-key:"+k.Name)
@@ -105,7 +106,7 @@ func parseCIDRs(items []string) ([]string, bool) {
 func (s *Server) listAPIKeys(w http.ResponseWriter, _ *http.Request, _, _ string) {
 	keys, err := s.Store.APIKeys()
 	if err != nil {
-		internal(w, err)
+		s.internal(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"keys": keys})
@@ -140,7 +141,7 @@ func (s *Server) createAPIKey(w http.ResponseWriter, r *http.Request, _, usernam
 	}
 	existing, err := s.Store.APIKeys()
 	if err != nil {
-		internal(w, err)
+		s.internal(w, err)
 		return
 	}
 	if len(existing) >= maxAPIKeys {
@@ -157,16 +158,22 @@ func (s *Server) createAPIKey(w http.ResponseWriter, r *http.Request, _, usernam
 	}
 	key := randomToken(32)
 	if err := s.Store.CreateAPIKey(k, hashToken(key)); err != nil {
-		internal(w, err)
+		s.internal(w, err)
 		return
 	}
-	slog.Info("已创建 API Key", "user", username, "name", name, "scopes", k.Scopes)
+	s.security(r, store.LogInfo, username, "创建 API Key“"+name+"”，权限："+strings.Join(k.Scopes, "、"))
 	writeJSON(w, http.StatusCreated, map[string]string{"key": apiKeyPrefix + key})
 }
 
 func (s *Server) deleteAPIKey(w http.ResponseWriter, r *http.Request, _, username string) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	label := r.PathValue("id")
 	if err == nil {
+		if keys, err := s.Store.APIKeys(); err == nil {
+			if i := slices.IndexFunc(keys, func(k store.APIKey) bool { return k.ID == id }); i >= 0 {
+				label = keys[i].Name
+			}
+		}
 		err = s.Store.DeleteAPIKey(id)
 	} else {
 		err = store.ErrNotFound
@@ -175,9 +182,9 @@ func (s *Server) deleteAPIKey(w http.ResponseWriter, r *http.Request, _, usernam
 		fail(w, http.StatusNotFound, "API Key 不存在")
 		return
 	} else if err != nil {
-		internal(w, err)
+		s.internal(w, err)
 		return
 	}
-	slog.Info("已删除 API Key", "user", username, "id", id)
+	s.security(r, store.LogInfo, username, "删除 API Key“"+label+"”")
 	w.WriteHeader(http.StatusNoContent)
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"math"
 	"net/http"
 	"strings"
@@ -40,7 +39,7 @@ func (s *Server) agent(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusUnauthorized, "节点凭证无效或已吊销")
 		return
 	} else if err != nil {
-		internal(w, err)
+		s.internal(w, err)
 		return
 	}
 	ws, err := websocket.Accept(w, r, nil)
@@ -65,20 +64,23 @@ func (s *Server) agent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.hub.detach(id, conn)
+	label := s.hub.nodeLabel(id)
 	lastSeen := s.Now()
 	defer func() {
 		if err := s.Store.TouchNode(id, lastSeen); err != nil {
-			slog.Error("保存最后在线时间失败", "node", id, "err", err)
+			s.logError("保存最后在线时间失败", err)
 		}
-		slog.Info("节点断开", "node", id)
+		if s.ctx.Err() == nil { // 面板自身关闭时不逐个记录
+			s.nodeLog("节点"+label+"断开连接", conn.ip)
+		}
 	}()
 	if err := s.Store.UpdateHost(id, host); err != nil {
 		if !errors.Is(err, store.ErrNotFound) {
-			slog.Error("保存主机信息失败", "node", id, "err", err)
+			s.logError("保存主机信息失败", err)
 		}
 		return
 	}
-	slog.Info("节点上线", "node", id, "hostname", host.Hostname)
+	s.nodeLog("节点"+label+"上线", conn.ip)
 
 	s.locate(id, conn)
 	go s.pushConfig(ctx, ws, id, conn) // 由它立即下发一次，之后等待变更信号
@@ -115,7 +117,7 @@ func (s *Server) agent(w http.ResponseWriter, r *http.Request) {
 			lastTouch = now
 			s.locate(id, conn) // IP 库可能刚装好或更新过
 			if err := s.Store.TouchNode(id, now); err != nil {
-				slog.Error("保存最后在线时间失败", "node", id, "err", err)
+				s.logError("保存最后在线时间失败", err)
 			}
 		}
 	}
@@ -128,7 +130,7 @@ func (s *Server) locate(id string, conn *agentConn) {
 		return
 	}
 	if err := s.Store.SetAutoRegion(id, region, source); err != nil {
-		slog.Error("保存地区失败", "node", id, "err", err)
+		s.logError("保存地区失败", err)
 	}
 }
 
@@ -241,7 +243,7 @@ func (s *Server) live(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusUnauthorized, "请先登录")
 		return
 	} else if err != nil {
-		internal(w, err)
+		s.internal(w, err)
 		return
 	}
 	// 上面已对完整 origin 做精确比较，比库自带的仅比较 host 更严格，

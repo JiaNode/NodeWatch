@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
-	"log/slog"
 	"mime"
 	"net"
 	"net/http"
@@ -53,12 +52,14 @@ type Server struct {
 	enrollLimit   *limiter
 	totpLimit     *limiter
 	reauthLimit   *limiter
+	keyLogLimit   *limiter      // 被拒绝的 API Key 请求没有次数限制，只对日志限速
 	hashSlots     chan struct{} // 限制并发 Argon2，避免被登录请求耗尽内存
 	dummyHash     string
 	secureCookies bool
 	notify        *notifier
 	settingsMu    sync.Mutex
 	loops         sync.WaitGroup
+	started       bool
 	// 仅由 checkOffline 使用
 	watchFrom, lastCheck time.Time
 }
@@ -82,6 +83,7 @@ func New(cfg Config) (*Server, error) {
 		enrollLimit:   newLimiter(10, 15*time.Minute, cfg.Now),
 		totpLimit:     newLimiter(maxTOTPAttempts, 15*time.Minute, cfg.Now),
 		reauthLimit:   newLimiter(5, 15*time.Minute, cfg.Now),
+		keyLogLimit:   newLimiter(1, time.Minute, cfg.Now),
 		hashSlots:     make(chan struct{}, 4),
 		dummyHash:     dummy,
 		notify:        newNotifier(cfg.AllowPrivateWebhook),
@@ -119,6 +121,7 @@ func New(cfg Config) (*Server, error) {
 	mux.HandleFunc("GET /api/v1/api-keys", s.admin(s.listAPIKeys))
 	mux.HandleFunc("POST /api/v1/api-keys", s.admin(s.createAPIKey))
 	mux.HandleFunc("DELETE /api/v1/api-keys/{id}", s.admin(s.deleteAPIKey))
+	mux.HandleFunc("GET /api/v1/logs", s.admin(s.listLogs))
 	mux.HandleFunc("GET /api/v1/status-page", s.admin(s.getStatusPage))
 	mux.HandleFunc("PUT /api/v1/status-page", s.admin(s.putStatusPage))
 	mux.HandleFunc("GET /api/v1/public/status", s.publicStatus)
@@ -156,6 +159,9 @@ func (s *Server) Close() {
 	s.loops.Wait()
 	s.saveHistory(true)
 	s.saveTraffic()
+	if s.started {
+		s.systemLog(store.LogInfo, "面板已停止")
+	}
 }
 
 func (s *Server) securityHeaders(next http.Handler) http.Handler {
@@ -217,7 +223,7 @@ func (s *Server) admin(next adminHandler) http.HandlerFunc {
 			fail(w, http.StatusUnauthorized, "请先登录")
 			return
 		} else if err != nil {
-			internal(w, err)
+			s.internal(w, err)
 			return
 		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -259,35 +265,37 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	if errors.Is(err, store.ErrNotFound) {
 		hash = s.dummyHash // 用户不存在也做一次等价计算，避免通过耗时探测用户名
 	} else if err != nil {
-		internal(w, err)
+		s.internal(w, err)
 		return
 	}
 	if ok := s.checkPassword(r.Context(), hash, req.Password); err != nil || !ok {
-		slog.Warn("登录失败", "ip", ip)
+		// 不记录对方输入的用户名：有人会误把密码填进去
+		s.security(r, store.LogWarn, "", "登录失败：用户名或密码错误")
 		fail(w, http.StatusUnauthorized, "用户名或密码错误")
 		return
 	}
-	if !s.loginSecondFactor(w, user, req.Code, ip) {
+	if !s.loginSecondFactor(w, r, user, req.Code) {
 		return
 	}
 	token := randomToken(32)
 	now := s.Now()
 	if err := s.Store.CreateSession(hashToken(token), user.ID, now, now.Add(sessionTTL)); err != nil {
-		internal(w, err)
+		s.internal(w, err)
 		return
 	}
 	s.loginLimit.reset(ip)
 	s.setCookie(w, token, int(sessionTTL.Seconds()))
-	slog.Info("登录成功", "user", user.Username, "ip", ip)
+	s.security(r, store.LogInfo, user.Username, "登录成功")
 	writeJSON(w, http.StatusOK, sessionView{user.Username, csrfToken(token)})
 }
 
-func (s *Server) logout(w http.ResponseWriter, _ *http.Request, token, _ string) {
+func (s *Server) logout(w http.ResponseWriter, r *http.Request, token, user string) {
 	if err := s.Store.DeleteSession(hashToken(token)); err != nil {
-		internal(w, err)
+		s.internal(w, err)
 		return
 	}
 	s.setCookie(w, "", -1)
+	s.security(r, store.LogInfo, user, "退出登录")
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -303,7 +311,7 @@ func (s *Server) listNodes(w http.ResponseWriter, _ *http.Request, _, _ string) 
 }
 
 // updateNode 修改名称和（或）节点信息；省略的部分保持不变。
-func (s *Server) updateNode(w http.ResponseWriter, r *http.Request, _, _ string) {
+func (s *Server) updateNode(w http.ResponseWriter, r *http.Request, _, user string) {
 	var req struct {
 		Name *string         `json:"name"`
 		Meta *store.NodeMeta `json:"meta"`
@@ -321,13 +329,17 @@ func (s *Server) updateNode(w http.ResponseWriter, r *http.Request, _, _ string)
 		}
 	}
 	id := r.PathValue("id")
+	oldName, oldMeta := s.hub.nodeInfo(id)
 	if err := s.Store.UpdateNode(id, req.Name, req.Meta); err != nil {
-		nodeError(w, err)
+		s.nodeError(w, err)
 		return
 	}
 	s.hub.update(id, req.Name, req.Meta)
 	if err := s.refreshUsage(); err != nil { // 重置日可能改变
-		slog.Error("统计流量失败", "err", err)
+		s.logError("统计流量失败", err)
+	}
+	if change := describeNodeChange(oldName, oldMeta, req.Name, req.Meta); change != "" {
+		s.audit(r, user, "编辑节点“"+oldName+"”："+change)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -401,16 +413,17 @@ func cleanMeta(m *store.NodeMeta) string {
 // deleteNode 同时吊销节点 token 并断开连接。
 func (s *Server) deleteNode(w http.ResponseWriter, r *http.Request, _, user string) {
 	id := r.PathValue("id")
+	label := s.hub.nodeLabel(id)
 	if err := s.Store.DeleteNode(id); err != nil {
-		nodeError(w, err)
+		s.nodeError(w, err)
 		return
 	}
 	s.hub.remove(id)
-	slog.Info("节点已删除", "node", id, "user", user)
+	s.audit(r, user, "删除节点"+label)
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (s *Server) createEnrollCode(w http.ResponseWriter, r *http.Request, _, _ string) {
+func (s *Server) createEnrollCode(w http.ResponseWriter, r *http.Request, _, user string) {
 	name, ok := readName(w, r)
 	if !ok {
 		return
@@ -419,9 +432,10 @@ func (s *Server) createEnrollCode(w http.ResponseWriter, r *http.Request, _, _ s
 	now := s.Now()
 	expires := now.Add(enrollCodeTTL)
 	if err := s.Store.CreateEnrollCode(hashToken(code), name, now, expires); err != nil {
-		internal(w, err)
+		s.internal(w, err)
 		return
 	}
+	s.audit(r, user, "为新节点“"+name+"”生成注册码")
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"code": code, "expires_at": expires.Unix(), "server": s.Origin,
 	})
@@ -440,15 +454,16 @@ func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 	token := randomToken(32)
 	node, err := s.Store.Enroll(hashToken(req.Code), randomToken(9), hashToken(token), cleanText(req.Hostname, 128), s.Now())
 	if errors.Is(err, store.ErrNotFound) {
+		s.security(r, store.LogWarn, "", "节点注册失败：注册码无效、已过期或已使用")
 		fail(w, http.StatusForbidden, "注册码无效、已过期或已使用")
 		return
 	} else if err != nil {
-		internal(w, err)
+		s.internal(w, err)
 		return
 	}
 	s.enrollLimit.reset(ip)
 	s.hub.add(node)
-	slog.Info("节点已注册", "node", node.ID, "name", node.Name, "ip", ip)
+	s.nodeLog("节点“"+node.Name+"”已注册", s.clientIP(r))
 	writeJSON(w, http.StatusCreated, protocol.EnrollResponse{NodeID: node.ID, Token: token})
 }
 
@@ -549,15 +564,15 @@ func fail(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
 }
 
-func internal(w http.ResponseWriter, err error) {
-	slog.Error("内部错误", "err", err)
+func (s *Server) internal(w http.ResponseWriter, err error) {
+	s.logError("内部错误", err)
 	fail(w, http.StatusInternalServerError, "服务器内部错误")
 }
 
-func nodeError(w http.ResponseWriter, err error) {
+func (s *Server) nodeError(w http.ResponseWriter, err error) {
 	if errors.Is(err, store.ErrNotFound) {
 		fail(w, http.StatusNotFound, "节点不存在")
 		return
 	}
-	internal(w, err)
+	s.internal(w, err)
 }

@@ -2,7 +2,7 @@ package server
 
 import (
 	"errors"
-	"log/slog"
+	"net"
 	"net/http"
 	"net/netip"
 	"regexp"
@@ -159,12 +159,12 @@ func (h *hub) latencyViews(n *nodeState) []latencyView {
 func (s *Server) saveLatency(id string, conn *agentConn, results []protocol.ProbeResult, now time.Time) {
 	samples := s.hub.reportLatency(id, conn, results)
 	if err := s.Store.SaveLatency(id, samples, now); err != nil {
-		slog.Error("保存延迟数据失败", "node", id, "err", err)
+		s.logError("保存延迟数据失败", err)
 	}
 	// 从库里统计而不是在内存累计，这样面板重启后数字仍然连续。
 	points, err := s.Store.Latency(id, now.Unix()-3600, now.Unix()+store.MinuteStep, store.MinuteStep, store.MinuteStep)
 	if err != nil {
-		slog.Error("统计延迟失败", "node", id, "err", err)
+		s.logError("统计延迟失败", err)
 		return
 	}
 	hourly := map[int64]latencyStats{}
@@ -190,12 +190,12 @@ func (s *Server) nodeLatency(w http.ResponseWriter, r *http.Request, _, _ string
 	}
 	probes, err := s.Store.Probes()
 	if err != nil {
-		internal(w, err)
+		s.internal(w, err)
 		return
 	}
 	points, err := s.Store.Latency(q.id, q.from, q.to, q.step, q.base)
 	if err != nil {
-		internal(w, err)
+		s.internal(w, err)
 		return
 	}
 	type series struct {
@@ -220,7 +220,7 @@ func (s *Server) nodeLatency(w http.ResponseWriter, r *http.Request, _, _ string
 func (s *Server) listProbes(w http.ResponseWriter, _ *http.Request, _, _ string) {
 	probes, err := s.Store.Probes()
 	if err != nil {
-		internal(w, err)
+		s.internal(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"probes": probes, "max": protocol.MaxProbes})
@@ -281,7 +281,7 @@ func (s *Server) createProbe(w http.ResponseWriter, r *http.Request, _, user str
 	defer s.settingsMu.Unlock()
 	existing, err := s.Store.Probes()
 	if err != nil {
-		internal(w, err)
+		s.internal(w, err)
 		return
 	}
 	if len(existing) >= protocol.MaxProbes {
@@ -289,46 +289,62 @@ func (s *Server) createProbe(w http.ResponseWriter, r *http.Request, _, user str
 		return
 	}
 	if err := s.Store.CreateProbe(p); err != nil {
-		internal(w, err)
+		s.internal(w, err)
 		return
 	}
 	if err := s.reloadProbes(); err != nil {
-		internal(w, err)
+		s.internal(w, err)
 		return
 	}
-	slog.Info("已添加延迟监测目标", "user", user, "host", p.Host, "port", p.Port)
+	s.audit(r, user, "添加延迟监测目标“"+p.Name+"”（"+net.JoinHostPort(p.Host, strconv.Itoa(p.Port))+"）")
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (s *Server) updateProbe(w http.ResponseWriter, r *http.Request, _, _ string) {
+func (s *Server) updateProbe(w http.ResponseWriter, r *http.Request, _, user string) {
 	p, ok := s.readProbe(w, r)
 	if !ok {
 		return
 	}
 	p.ID, _ = strconv.ParseInt(r.PathValue("id"), 10, 64)
-	s.changeProbe(w, func() error { return s.Store.UpdateProbe(p) })
+	if s.changeProbe(w, func() error { return s.Store.UpdateProbe(p) }) {
+		s.audit(r, user, "修改延迟监测目标“"+p.Name+"”")
+	}
 }
 
 func (s *Server) deleteProbe(w http.ResponseWriter, r *http.Request, _, user string) {
 	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	slog.Info("删除延迟监测目标", "user", user, "id", id)
-	s.changeProbe(w, func() error { return s.Store.DeleteProbe(id) })
+	label := s.hub.probeName(id)
+	if s.changeProbe(w, func() error { return s.Store.DeleteProbe(id) }) {
+		s.audit(r, user, "删除延迟监测目标“"+label+"”")
+	}
 }
 
-func (s *Server) changeProbe(w http.ResponseWriter, change func() error) {
+func (s *Server) changeProbe(w http.ResponseWriter, change func() error) bool {
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
 	err := change()
 	if errors.Is(err, store.ErrNotFound) {
 		fail(w, http.StatusNotFound, "监测目标不存在")
-		return
+		return false
 	}
 	if err == nil {
 		err = s.reloadProbes()
 	}
 	if err != nil {
-		internal(w, err)
-		return
+		s.internal(w, err)
+		return false
 	}
 	w.WriteHeader(http.StatusNoContent)
+	return true
+}
+
+func (h *hub) probeName(id int64) string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, p := range h.probes {
+		if p.ID == id {
+			return p.Name
+		}
+	}
+	return strconv.FormatInt(id, 10)
 }

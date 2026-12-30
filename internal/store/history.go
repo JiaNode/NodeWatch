@@ -129,6 +129,9 @@ func (s *Store) Prune(now time.Time) error {
 	if _, err := s.db.Exec(`DELETE FROM notices WHERE created_at < ?`, now.Add(-trafficRetain).Unix()); err != nil {
 		return err
 	}
+	if err := s.tx(func(tx *sql.Tx) error { return trimLogs(tx, now) }); err != nil {
+		return err
+	}
 	old := now.Add(-trafficRetain)
 	if _, err := s.db.Exec(`DELETE FROM traffic_daily WHERE node_id IN (SELECT id FROM nodes) AND day < ?`,
 		old.Year()*10000+int(old.Month())*100+old.Day()); err != nil {
