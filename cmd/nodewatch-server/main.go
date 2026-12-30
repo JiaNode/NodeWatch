@@ -67,6 +67,7 @@ func run(args []string) error {
 	trustProxy := f.Bool("trust-proxy", false, "信任反向代理追加的 X-Forwarded-For；仅当面板只能经由代理访问时开启")
 	allowHTTP := f.Bool("allow-http", false, "允许 public-url 对非本机地址使用明文 HTTP（不安全）")
 	allowPrivate := f.Bool("allow-private-webhook", false, "允许 Webhook 使用 HTTP 和内网地址")
+	allowPrivateSite := f.Bool("allow-private-site", false, "允许网站监测访问内网和本机地址")
 	f.Parse(args)
 
 	origin, err := protocol.ParseBaseURL(*publicURL, *allowHTTP)
@@ -92,7 +93,7 @@ func run(args []string) error {
 	}
 	app, err := server.New(server.Config{
 		Store: st, Origin: origin, Interval: time.Duration(*interval) * time.Second,
-		TrustProxy: *trustProxy, Web: assets, AllowPrivateWebhook: *allowPrivate,
+		TrustProxy: *trustProxy, Web: assets, AllowPrivateWebhook: *allowPrivate, AllowPrivateSite: *allowPrivateSite,
 		GeoIP: geoip.New(filepath.Join(*data, geoipFile)),
 	})
 	if err != nil {

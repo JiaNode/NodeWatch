@@ -4,6 +4,7 @@ package server
 import (
 	"context"
 	"crypto/subtle"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -39,7 +40,9 @@ type Config struct {
 	GeoIP      *geoip.DB // 可为 nil
 	// AllowPrivateWebhook 允许 Webhook 使用 HTTP 和内网地址
 	AllowPrivateWebhook bool
-	Now                 func() time.Time
+	// AllowPrivateSite 允许网站监测访问内网和本机地址
+	AllowPrivateSite bool
+	Now              func() time.Time
 }
 
 type Server struct {
@@ -60,6 +63,7 @@ type Server struct {
 	settingsMu    sync.Mutex
 	loops         sync.WaitGroup
 	started       bool
+	siteRoots     *x509.CertPool // 仅测试使用；nil 表示系统根证书
 	// 仅由 checkOffline 使用
 	watchFrom, lastCheck time.Time
 }
@@ -116,6 +120,10 @@ func New(cfg Config) (*Server, error) {
 	mux.HandleFunc("POST /api/v1/probes", s.admin(s.createProbe))
 	mux.HandleFunc("PUT /api/v1/probes/{id}", s.admin(s.updateProbe))
 	mux.HandleFunc("DELETE /api/v1/probes/{id}", s.admin(s.deleteProbe))
+	mux.HandleFunc("GET /api/v1/sites", s.admin(s.listSites))
+	mux.HandleFunc("POST /api/v1/sites", s.admin(s.createSite))
+	mux.HandleFunc("PUT /api/v1/sites/{id}", s.admin(s.updateSite))
+	mux.HandleFunc("DELETE /api/v1/sites/{id}", s.admin(s.deleteSite))
 	mux.HandleFunc("GET /api/v1/alerts", s.admin(s.getAlerts))
 	mux.HandleFunc("PUT /api/v1/alerts", s.admin(s.putAlerts))
 	mux.HandleFunc("POST /api/v1/alerts/test", s.admin(s.testAlert))

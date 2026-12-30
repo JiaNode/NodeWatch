@@ -39,7 +39,7 @@ export function AlertSettings() {
   const [saved, setSaved] = useState(false);
 
   return (
-    <SettingsPage description="节点离线、资源或延迟异常、即将到期或流量不足时，通过 Telegram 或 Webhook 通知你。">
+    <SettingsPage description="节点离线、资源或延迟异常、网站打不开、即将到期或流量不足时，通过 Telegram 或 Webhook 通知你。">
       <ErrorText>{error}</ErrorText>
       {!data && !error && <p className="text-sm text-muted-foreground">加载中…</p>}
       {/* key 变化时重建表单，让密钥输入框在保存后清空 */}
@@ -76,6 +76,7 @@ function SettingsForm({ data, saved, onEdit, onSaved }: { data: Alerts; saved: b
       grace_sec: Number(form.get("grace")),
       expiry: form.has("expiry"),
       traffic: form.has("traffic"),
+      sites: form.has("sites"),
       rules: Object.fromEntries(
         RULES.map(({ kind }) => {
           const on = form.has(kind);
@@ -108,6 +109,7 @@ function SettingsForm({ data, saved, onEdit, onSaved }: { data: Alerts; saved: b
         </Field>
         <Toggle name="expiry" label="到期提醒" hint="到期前 7 天和前 1 天" defaultChecked={data.expiry} />
         <Toggle name="traffic" label="流量提醒" hint="月流量达到 80% 和 100% 时" defaultChecked={data.traffic} />
+        <Toggle name="sites" label="网站提醒" hint="网站打不开或恢复时，以及证书到期前 14 天和前 3 天" defaultChecked={data.sites} />
       </Section>
 
       <Section title="资源和延迟告警" description="达到阈值并持续设定的时间后通知一次，恢复正常同样长的时间后再通知一次。对所有节点生效。">
@@ -234,6 +236,7 @@ function ChannelStatus({ channel, data }: { channel: Channel; data: Alerts }) {
 
 function eventLabel(e: AlertEvent) {
   const rule = RULES.find((r) => r.kind === e.kind);
+  if (e.kind === "site") return `网站异常：${e.target_name}`;
   if (!rule) return "离线";
   const value = rule.unit === "ms" ? `${Math.round(e.value)} ms` : `${Math.floor(e.value * 10) / 10}%`;
   return `${e.target_name ? `${e.target_name} ` : ""}${rule.label} ${value}`;
@@ -249,7 +252,7 @@ function Events({ data }: { data: Alerts }) {
           {data.events.map((e) => (
             <li key={e.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2.5">
               <Badge variant="outline" className={e.resolved_at ? undefined : "border-destructive/40 bg-destructive/10 text-destructive"}>
-                {e.resolved_at ? "已恢复" : e.kind === "offline" ? "离线中" : "超限中"}
+                {e.resolved_at ? "已恢复" : e.kind === "offline" ? "离线中" : e.kind === "site" ? "异常中" : "超限中"}
               </Badge>
               <span className="min-w-0 flex-1 truncate">
                 <span className="font-medium">{e.node_name}</span>

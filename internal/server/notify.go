@@ -51,6 +51,7 @@ type message struct {
 	Time  int64         `json:"time"`
 	Text  string        `json:"text"`
 	Nodes []messageNode `json:"nodes"`
+	Sites []messageSite `json:"sites,omitempty"`
 }
 
 type messageNode struct {

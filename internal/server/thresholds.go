@@ -135,7 +135,7 @@ func (s *Server) checkThresholds() error {
 	}
 	open := map[alertKey]store.AlertEvent{}
 	for _, e := range all {
-		if e.Kind != store.AlertOffline {
+		if ruleNames[e.Kind] != "" {
 			open[alertKey{e.NodeID, e.Kind, e.Target}] = e
 		}
 	}

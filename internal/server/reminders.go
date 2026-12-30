@@ -104,7 +104,7 @@ func (s *Server) checkReminders() error {
 func (a alertSettings) notifications(messages ...message) ([]store.Notification, error) {
 	var out []store.Notification
 	for _, m := range messages {
-		if len(m.Nodes) == 0 {
+		if len(m.Nodes) == 0 && len(m.Sites) == 0 {
 			continue
 		}
 		raw, err := json.Marshal(m)

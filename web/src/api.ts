@@ -211,6 +211,26 @@ export type Channel = "telegram" | "webhook";
 export type RuleKind = "cpu" | "mem" | "disk" | "latency" | "loss";
 
 /** threshold 的单位是百分比，延迟为毫秒。 */
+export interface Site {
+  id: number;
+  name: string;
+  url: string;
+  /** 0 表示 2xx 都算正常。 */
+  expect_status: number;
+  /** 0 表示还没检测过。 */
+  checked_at: number;
+  ok: boolean;
+  status: number;
+  ms: number;
+  error: string;
+  cert_expires_at: number;
+  fail_since: number;
+  uptime_24h: number | null;
+  uptime_30d: number | null;
+  avg_ms_24h: number | null;
+  hours: { hour: number; total: number; ok: number }[];
+}
+
 export interface AlertRule {
   enabled: boolean;
   threshold: number;
@@ -220,7 +240,7 @@ export interface AlertRule {
 export interface AlertEvent {
   id: number;
   node_name: string;
-  kind: "offline" | RuleKind;
+  kind: RuleKind | "offline" | "site";
   target_name: string;
   value: number;
   offline_since: number;
@@ -234,6 +254,7 @@ export interface Alerts {
   expiry: boolean;
   traffic: boolean;
   rules: Record<RuleKind, AlertRule>;
+  sites: boolean;
   telegram: { enabled: boolean; chat_id: string; has_token: boolean };
   webhook: { enabled: boolean; url_hint: string; has_secret: boolean };
   backlog: Record<Channel, { pending: number; last_error: string }>;
@@ -249,6 +270,7 @@ export interface AlertsUpdate {
   expiry: boolean;
   traffic: boolean;
   rules: Record<RuleKind, AlertRule>;
+  sites: boolean;
   telegram: { enabled: boolean; chat_id: string; token?: string };
   webhook: { enabled: boolean; url?: string; secret?: string };
 }
@@ -329,6 +351,9 @@ export const api = {
   probes: () => call<{ probes: Probe[]; max: number }>("GET", "/probes"),
   saveProbe: (probe: Probe) => call<void>(probe.id ? "PUT" : "POST", probe.id ? `/probes/${probe.id}` : "/probes", probe),
   deleteProbe: (id: number) => call<void>("DELETE", `/probes/${id}`),
+  sites: () => call<{ sites: Site[]; max: number }>("GET", "/sites"),
+  saveSite: ({ id, ...site }: Pick<Site, "id" | "name" | "url" | "expect_status">) => call<void>(id ? "PUT" : "POST", id ? `/sites/${id}` : "/sites", site),
+  deleteSite: (id: number) => call<void>("DELETE", `/sites/${id}`),
   alerts: () => call<Alerts>("GET", "/alerts"),
   saveAlerts: (update: AlertsUpdate) => call<void>("PUT", "/alerts", update),
   logs: ({ category, problems, query, before }: { category: LogCategory | ""; problems: boolean; query: string; before?: number }) => {

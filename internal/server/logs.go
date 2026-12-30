@@ -129,6 +129,7 @@ func describeAlertChange(a, b alertSettings) string {
 	changed("离线判定时间", a.GraceSec != b.GraceSec)
 	toggle("到期提醒", a.Expiry, b.Expiry)
 	toggle("流量提醒", a.Traffic, b.Traffic)
+	toggle("网站提醒", a.Sites, b.Sites)
 	for _, kind := range []string{ruleCPU, ruleMem, ruleDisk, ruleLatency, ruleLoss} {
 		x, y := a.Rules[kind], b.Rules[kind]
 		toggle(ruleNames[kind]+"告警", x.Enabled, y.Enabled)

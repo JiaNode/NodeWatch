@@ -65,6 +65,7 @@ make test      # go vet + go test -race
 | `-trust-proxy` | 关 | 从 `X-Forwarded-For` 取客户端 IP，仅用于反向代理之后 |
 | `-allow-http` | 关 | 允许非本机地址使用明文 HTTP（不安全） |
 | `-allow-private-webhook` | 关 | 允许 Webhook 使用 HTTP 和内网地址 |
+| `-allow-private-site` | 关 | 允许网站监测访问内网和本机地址 |
 
 ### nodewatch-agent
 
@@ -235,6 +236,16 @@ ExecStart=/usr/local/bin/nodewatch-agent run -config /var/lib/nodewatch-agent/ag
 | `-no-probe` | 完全不参与延迟监测 |
 | `-allow-private-probe` | 允许检测内网和本机地址 |
 
+## 网站监测
+
+在侧栏的“网站监测”中添加网址，最多 50 个。面板每分钟请求一次，显示能否打开、响应时间、24 小时和 30 天可用率，以及 HTTPS 证书的到期时间。
+
+- 默认返回 200–299 算正常，也可以指定期望的状态码。会跟随跳转（最多 5 次），10 秒内没有响应算失败。只读取响应头，不检查页面内容。
+- 证书过期、与域名不符或不受信任时，网站算作异常。经过跳转时，显示遇到的第一个证书。
+- 连续失败 3 次后通知，连续成功 2 次后通知恢复；证书在到期前 14 天和前 3 天各提醒一次。可在“通知”中关闭。
+- 检测由面板所在的服务器直接发起，不经过代理，也不经过 agent，所以结果只代表从面板到网站的情况。面板自身断网时，所有网站都会显示异常。
+- 默认拒绝内网和本机地址，跳转到内网也会被拒绝。需要监测内网服务时，用 `-allow-private-site` 启动面板。如果面板所在机器的代理软件使用 Fake-IP（域名解析成 `198.18.x.x`），公网网站也会被当成内网，同样需要这个参数。
+
 ## 公开状态页
 
 点“状态页”开启，地址为 `/status`，无需登录。默认关闭，且只显示在“编辑”中勾选了“显示在公开状态页”的节点。
@@ -243,7 +254,7 @@ ExecStart=/usr/local/bin/nodewatch-agent run -config /var/lib/nodewatch-agent/ag
 
 ## 通知
 
-点“通知”设置，支持离线/恢复、资源和延迟超限、到期（前 7 天和前 1 天）和月流量（80% 和 100%）。到期和流量提醒每个阈值每个周期只发一次。
+点“通知”设置，支持离线/恢复、资源和延迟超限、网站异常和证书到期、节点到期（前 7 天和前 1 天）和月流量（80% 和 100%）。到期和流量提醒每个阈值每个周期只发一次。
 
 ### 离线告警
 
@@ -285,6 +296,7 @@ ExecStart=/usr/local/bin/nodewatch-agent run -config /var/lib/nodewatch-agent/ag
   - `node.threshold` 和 `node.threshold_recovered`，节点带 `metric`（`cpu`、`mem`、`disk`、`latency`、`loss`）、`value`（平均值）、`threshold`、`since`，延迟和丢包另有 `target`（目标名称），恢复时另有 `recovered_at`。同一节点有多项变化时会在 `nodes` 中出现多次
   - `node.expiring`，节点带 `expires_on`
   - `node.traffic`，节点带 `traffic_used` 和 `traffic_limit`（字节）
+  - `site.down`、`site.up`、`site.cert_expiring`，此时 `nodes` 为空，内容在 `sites` 中：`id`、`name`、`host`，以及 `error`、`down_since`、`recovered_at`、`cert_expires_at` 中的相关项
   - `test`
 - 重试时 `id` 不变，可用于去重。
 - 设置签名密钥后，请求会带 `X-NodeWatch-Timestamp` 和 `X-NodeWatch-Signature`。签名为 `sha256=` 加上 `HMAC-SHA256(密钥, 时间戳 + "." + 请求体)` 的十六进制值；接收方应同时拒绝时间戳过旧的请求。
@@ -351,7 +363,7 @@ curl -X DELETE -H "Authorization: Bearer $KEY" "$BASE/api/v1/nodes/NODE_ID"
 
 ### 用会话调用（管理接口）
 
-账号、通知、延迟目标、状态页等只接受会话。写请求必须带 `Origin`（等于面板地址）和登录返回的 `X-CSRF-Token`。
+账号、通知、延迟目标、网站监测、状态页等只接受会话。写请求必须带 `Origin`（等于面板地址）和登录返回的 `X-CSRF-Token`。
 
 ```bash
 read -rs PASS   # 输入管理员密码，避免写进命令历史
@@ -392,6 +404,7 @@ curl "$BASE/api/v1/public/status"    # 状态页未开启时返回 404
 | `GET /api/v1/nodes/{id}/latency?from=&to=` | 延迟和丢包历史 | 会话或 `metrics:read` |
 | `GET /api/v1/nodes/{id}/traffic?days=` | 每日流量，最多 400 天 | 会话或 `metrics:read` |
 | `GET`、`POST /api/v1/probes`，`PUT`、`DELETE /api/v1/probes/{id}` | 管理延迟监测目标 | 会话 |
+| `GET`、`POST /api/v1/sites`，`PUT`、`DELETE /api/v1/sites/{id}` | 管理网站监测，查看结果 | 会话 |
 | `GET`、`PUT /api/v1/alerts`，`POST /api/v1/alerts/test` | 告警设置、记录和测试 | 会话；`PUT` 需再次输入密码 |
 | `PATCH`、`DELETE /api/v1/nodes/{id}` | 修改名称和信息、删除并吊销 | 会话或 `nodes:write` |
 | `POST /api/v1/enroll-codes` | 生成一次性注册码（10 分钟） | 会话或 `nodes:write` |

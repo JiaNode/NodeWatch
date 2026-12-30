@@ -35,6 +35,7 @@ type alertSettings struct {
 	Telegram telegramConfig        `json:"telegram"`
 	Webhook  webhookConfig         `json:"webhook"`
 	Rules    map[string]metricRule `json:"rules"`
+	Sites    bool                  `json:"sites"` // 网站异常和证书到期
 }
 
 func (a alertSettings) channelEnabled(name string) bool {
@@ -48,7 +49,7 @@ func (a alertSettings) channelEnabled(name string) bool {
 }
 
 func (s *Server) alertSettings() (alertSettings, error) {
-	cfg := alertSettings{GraceSec: defaultGraceSec, Expiry: true, Traffic: true, Rules: defaultRules()}
+	cfg := alertSettings{GraceSec: defaultGraceSec, Expiry: true, Traffic: true, Sites: true, Rules: defaultRules()}
 	err := s.Store.Setting(alertSettingsKey, &cfg)
 	return cfg, err
 }
@@ -60,7 +61,15 @@ func (s *Server) Start() {
 	}
 	s.started = true
 	s.systemLog(store.LogInfo, "面板已启动")
-	s.loops.Add(2)
+	s.loops.Add(3)
+	go func() {
+		defer s.loops.Done()
+		s.every(func() {
+			if err := s.checkSites(); err != nil {
+				s.logError("检测网站失败", err)
+			}
+		})
+	}()
 	go func() {
 		defer s.loops.Done()
 		var pruned, minute time.Time
@@ -311,6 +320,7 @@ func (s *Server) getAlerts(w http.ResponseWriter, _ *http.Request, _, _ string) 
 		"expiry":    cfg.Expiry,
 		"traffic":   cfg.Traffic,
 		"rules":     cfg.Rules,
+		"sites":     cfg.Sites,
 		"telegram":  map[string]any{"enabled": cfg.Telegram.Enabled, "chat_id": cfg.Telegram.ChatID, "has_token": cfg.Telegram.Token != ""},
 		"webhook":   map[string]any{"enabled": cfg.Webhook.Enabled, "url_hint": urlHint(cfg.Webhook.URL), "has_secret": cfg.Webhook.Secret != ""},
 		"backlog":   backlog,
@@ -329,6 +339,7 @@ func (s *Server) putAlerts(w http.ResponseWriter, r *http.Request, _, user strin
 		Expiry   bool                  `json:"expiry"`
 		Traffic  bool                  `json:"traffic"`
 		Rules    map[string]metricRule `json:"rules"` // 省略的指标保留原值
+		Sites    *bool                 `json:"sites"` // 省略时保留原值
 		Telegram struct {
 			Enabled bool    `json:"enabled"`
 			ChatID  string  `json:"chat_id"`
@@ -365,6 +376,9 @@ func (s *Server) putAlerts(w http.ResponseWriter, r *http.Request, _, user strin
 		}
 	}
 	maps.Copy(cfg.Rules, req.Rules)
+	if req.Sites != nil {
+		cfg.Sites = *req.Sites
+	}
 	if msg := s.validateAlerts(cfg); msg != "" {
 		fail(w, http.StatusBadRequest, msg)
 		return

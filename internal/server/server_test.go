@@ -258,6 +258,8 @@ func TestAdminEndpointsRequireSessionAndCSRF(t *testing.T) {
 		{"POST", "/api/v1/enroll-codes"}, {"GET", "/api/v1/2fa"}, {"GET", "/api/v1/alerts"},
 		{"PUT", "/api/v1/alerts"}, {"GET", "/api/v1/api-keys"}, {"POST", "/api/v1/api-keys"}, {"DELETE", "/api/v1/api-keys/1"},
 		{"GET", "/api/v1/status-page"}, {"PUT", "/api/v1/status-page"}, {"GET", "/api/v1/probes"}, {"POST", "/api/v1/probes"}, {"PUT", "/api/v1/probes/1"}, {"DELETE", "/api/v1/probes/1"},
+		{"GET", "/api/v1/sites"}, {"POST", "/api/v1/sites"}, {"PUT", "/api/v1/sites/1"}, {"DELETE", "/api/v1/sites/1"},
+		{"GET", "/api/v1/sessions"}, {"DELETE", "/api/v1/sessions"}, {"DELETE", "/api/v1/sessions/x"}, {"PUT", "/api/v1/password"},
 		{"GET", "/api/v1/nodes/x/latency"}, {"GET", "/api/v1/nodes/x/traffic"}, {"POST", "/api/v1/alerts/test"}, {"GET", "/api/v1/nodes/x/metrics"}, {"POST", "/api/v1/2fa/setup"},
 		{"POST", "/api/v1/2fa/enable"}, {"POST", "/api/v1/2fa/recovery-codes"}, {"POST", "/api/v1/2fa/disable"}, {"PATCH", "/api/v1/nodes/x"}, {"DELETE", "/api/v1/nodes/x"},
 	}

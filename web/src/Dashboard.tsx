@@ -1,4 +1,4 @@
-import { ActivityIcon, BellIcon, ChevronsUpDownIcon, GlobeIcon, KeyRoundIcon, LogOutIcon, PlusIcon, ScrollTextIcon, SearchIcon, ServerIcon, ShieldIcon } from "lucide-react";
+import { ActivityIcon, AppWindowIcon, BellIcon, ChevronsUpDownIcon, GlobeIcon, KeyRoundIcon, LogOutIcon, PlusIcon, ScrollTextIcon, SearchIcon, ServerIcon, ShieldIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -31,6 +31,7 @@ import { NodeDetail } from "./NodeDetail";
 import { Nodes } from "./Nodes";
 import { Probes } from "./Probes";
 import { Security } from "./Security";
+import { Sites } from "./Sites";
 import { StatusSettings } from "./StatusPage";
 import { useLive } from "./useLive";
 import { type Page, useRoute } from "./useRoute";
@@ -41,6 +42,7 @@ const NAV: { label: string; items: { page: Page; title: string; icon: typeof Ser
     items: [
       { page: "nodes", title: "节点", icon: ServerIcon },
       { page: "probes", title: "延迟监测", icon: ActivityIcon },
+      { page: "sites", title: "网站监测", icon: AppWindowIcon },
       { page: "alerts", title: "通知", icon: BellIcon },
       { page: "status", title: "状态页", icon: GlobeIcon },
     ],
@@ -96,6 +98,9 @@ export function Dashboard({ username, onSignedOut }: { username: string; onSigne
       break;
     case "probes":
       content = <Probes nodes={list} />;
+      break;
+    case "sites":
+      content = <Sites />;
       break;
     case "alerts":
       content = <AlertSettings />;
