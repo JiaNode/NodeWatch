@@ -6,14 +6,14 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { api, type LatencyHistory, type Node } from "./api";
-import { ChartGrid, ChartSkeleton } from "./ChartCard";
-import { Empty, ErrorText, StatusDot } from "./common";
+import { load, store } from "@/lib/storage";
+import type { Node } from "./api";
+import { ChartSkeleton } from "./ChartCard";
+import { Empty, Segmented, StatusDot } from "./common";
 import type { NodeAction } from "./Dashboard";
-import { DataTable } from "./DataTable";
-import { bytes, dateTime, daysUntil, duration, expiryText, issues, latencyText, milliseconds, shortDuration, systemText } from "./format";
-import { Performance, RANGES, stepLabel, useRange } from "./History";
-import { LineChart, timeLabel } from "./LineChart";
+import { bytes, dateTime, daysUntil, duration, expiryText, issues, shortDuration, systemText } from "./format";
+import { Performance, RANGES } from "./History";
+import { LatencyPanel, type LatencyMode } from "./Latency";
 import { GeoCredit, NodeMenu, OfflineBadge } from "./Nodes";
 import { TrafficPanel } from "./Traffic";
 
@@ -21,6 +21,7 @@ export function NodeDetail({ node, loading, onAction }: { node: Node | undefined
   const [tab, setTab] = useState("performance");
   const [range, setRange] = useState<number>(86400);
   const [table, setTable] = useState(false);
+  const [mode, setMode] = useState<LatencyMode>(() => load("latency-mode", ["merged", "split"]));
   if (!node)
     return loading ? (
       <ChartSkeleton />
@@ -69,7 +70,18 @@ export function NodeDetail({ node, loading, onAction }: { node: Node | undefined
             <TabsTrigger value="traffic" className="px-3">流量</TabsTrigger>
             <TabsTrigger value="system" className="px-3">系统</TabsTrigger>
           </TabsList>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {tab === "latency" && !table && (
+              <Segmented
+                label="图表排列"
+                value={mode}
+                onChange={(v) => {
+                  setMode(v);
+                  store("latency-mode", v);
+                }}
+                options={[{ value: "merged", label: "合并" }, { value: "split", label: "分开" }]}
+              />
+            )}
             {(tab === "performance" || tab === "latency") && (
               <NativeSelect aria-label="时间范围" value={range} onChange={(e) => setRange(Number(e.target.value))}>
                 {RANGES.map(([label, secs]) => <NativeSelectOption key={secs} value={secs}>最近 {label}</NativeSelectOption>)}
@@ -84,77 +96,11 @@ export function NodeDetail({ node, loading, onAction }: { node: Node | undefined
           </div>
         </div>
         <TabsContent value="performance" className="grid gap-4"><Performance node={node} range={range} table={table} /></TabsContent>
-        <TabsContent value="latency" className="grid gap-4"><LatencyPanel node={node} range={range} table={table} /></TabsContent>
+        <TabsContent value="latency" className="grid gap-4"><LatencyPanel node={node} range={range} table={table} mode={mode} /></TabsContent>
         <TabsContent value="traffic" className="grid gap-4 justify-items-start *:w-full *:[[role=group]]:w-fit"><TrafficPanel node={node} table={table} /></TabsContent>
         <TabsContent value="system"><System node={node} /></TabsContent>
       </Tabs>
       <GeoCredit nodes={[node]} />
-    </>
-  );
-}
-
-function LatencyPanel({ node, range, table }: { node: Node; range: number; table: boolean }) {
-  const { data, loading, error } = useRange<LatencyHistory>(range, (from, to) => api.latency(node.id, from, to), node.id);
-  // 各目标的时间点可能不同，按时间而不是序号同步准线
-  const [hoverTs, setHoverTs] = useState<number | null>(null);
-  if (!data) return error ? <ErrorText>{error}</ErrorText> : <ChartSkeleton />;
-  if (!data.probes.length)
-    return (
-      <Empty title="这个节点还没有监测目标">
-        添加目标后，节点会每分钟测量一次延迟和丢包。
-        <Button asChild variant="outline" className="mt-4 flex"><a href="#/probes">去添加</a></Button>
-      </Empty>
-    );
-  const times = [...new Set(data.probes.flatMap((p) => p.points.map((v) => v.ts)))].sort((a, b) => a - b);
-  return (
-    <>
-      <ErrorText>{error}</ErrorText>
-      {table ? (
-        <DataTable
-          head={["时间", ...data.probes.map((p) => p.name)]}
-          rows={times
-            .map((ts) => [
-              timeLabel(ts, 0, true),
-              ...data.probes.map((p) => {
-                const v = p.points.find((x) => x.ts === ts);
-                if (!v) return "—";
-                return v.ms === null ? "全部失败" : milliseconds(v.ms) + (v.loss > 0 ? `（丢包 ${v.loss.toFixed(0)}%）` : "");
-              }),
-            ])
-            .reverse()}
-        />
-      ) : (
-        <ChartGrid stale={loading}>
-          {data.probes.map((p) => {
-            const ok = p.points.filter((v) => v.ms !== null);
-            const mean = ok.reduce((t, v) => t + v.ms!, 0) / ok.length;
-            const loss = p.points.reduce((t, v) => t + v.loss, 0) / p.points.length;
-            const latest = node.latency.find((l) => l.probe_id === p.id);
-            const failure = latest?.ms === null ? `现在：${latencyText(latest)}` : "";
-            const summary = p.points.length > 0 && `${ok.length ? `平均 ${milliseconds(mean)} · ` : ""}丢包 ${loss.toFixed(loss > 0 && loss < 10 ? 1 : 0)}%`;
-            const index = p.points.findIndex((v) => v.ts === hoverTs);
-            return (
-              <LineChart
-                key={p.id}
-                title={p.name}
-                note={[summary, failure].filter(Boolean).join(" · ")}
-                times={p.points.map((v) => v.ts)}
-                from={data.from}
-                to={data.to}
-                step={data.step}
-                format={milliseconds}
-                series={[{ label: p.name, color: 1, values: p.points.map((v) => v.ms) }]}
-                loss={p.points.map((v) => v.loss)}
-                hover={index < 0 ? null : index}
-                onHover={(i) => setHoverTs(i === null ? null : p.points[i]!.ts)}
-              />
-            );
-          })}
-        </ChartGrid>
-      )}
-      <p className="text-xs text-muted-foreground">
-        每分钟测 4 次 TCP 连接耗时，图上每个点是 {stepLabel(data.step)}的平均值。红色刻度表示有丢包，越高越严重。
-      </p>
     </>
   );
 }

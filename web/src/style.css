@@ -38,6 +38,12 @@
   --ring: oklch(0.708 0 0);
   --chart-1: #2a78d6;
   --chart-2: #eb6834;
+  --chart-3: #1baf7a;
+  --chart-4: #c98500;
+  --chart-5: #d55181;
+  --chart-6: #008300;
+  --chart-7: #4a3aa7;
+  --chart-8: #e34948;
   --sidebar: oklch(0.985 0 0);
   --sidebar-foreground: oklch(0.145 0 0);
   --sidebar-primary: oklch(0.205 0 0);
@@ -74,6 +80,12 @@
   --ring: oklch(0.556 0 0);
   --chart-1: #3987e5;
   --chart-2: #d95926;
+  --chart-3: #199e70;
+  --chart-4: #c98500;
+  --chart-5: #d55181;
+  --chart-6: #00a000;
+  --chart-7: #9085e9;
+  --chart-8: #e66767;
   --sidebar: oklch(0.205 0 0);
   --sidebar-foreground: oklch(0.985 0 0);
   --sidebar-primary: oklch(0.922 0 0);
@@ -151,6 +163,12 @@
   .plot .bar.dim { opacity: 0.45; }
   .s1 { --series: var(--chart-1); }
   .s2 { --series: var(--chart-2); }
+  .s3 { --series: var(--chart-3); }
+  .s4 { --series: var(--chart-4); }
+  .s5 { --series: var(--chart-5); }
+  .s6 { --series: var(--chart-6); }
+  .s7 { --series: var(--chart-7); }
+  .s8 { --series: var(--chart-8); }
 }
 
 @media (prefers-reduced-motion: reduce) {

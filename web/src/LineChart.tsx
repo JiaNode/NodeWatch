@@ -1,4 +1,4 @@
-import { type KeyboardEvent, type PointerEvent, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, type PointerEvent, type RefObject, useEffect, useRef, useState } from "react";
 import { ChartCard, ChartTip } from "./ChartCard";
 
 export interface Series {
@@ -50,14 +50,39 @@ export function timeLabel(ts: number, span: number, full = false): string {
   return new Date(ts * 1000).toLocaleString("zh-CN", options);
 }
 
-export function LineChart(p: Props) {
-  const box = useRef<HTMLDivElement>(null);
+/** 元素的实际宽度，随布局变化更新。 */
+export function useWidth(box: RefObject<HTMLElement | null>): number {
   const [width, setWidth] = useState(400);
   useEffect(() => {
     const observer = new ResizeObserver(([entry]) => entry && setWidth(entry.contentRect.width));
     observer.observe(box.current!);
     return () => observer.disconnect();
   }, []);
+  return width;
+}
+
+/** 折线的 SVG 路径；给出 bottom 时闭合成面积。 */
+export function linePath(times: number[], values: (number | null)[], step: number, x: (ts: number) => number, y: (v: number) => number, bottom?: number): string {
+  let d = "";
+  let last: number | null = null;
+  const close = () => (bottom !== undefined && last !== null ? `V${bottom}Z` : "");
+  values.forEach((v, i) => {
+    if (v === null) return;
+    const ts = times[i]!;
+    // 缺数据的时段断开，不连线，否则离线期间看起来像有数据。
+    // h0.01 让孤立的单个点也能靠圆形线帽显示出来。
+    const at = `${x(ts).toFixed(1)} ${y(v).toFixed(1)}`;
+    if (last !== null && ts - last <= step * 1.5) d += `L${at}`;
+    else if (bottom !== undefined) d += `${close()}M${x(ts).toFixed(1)} ${bottom}L${at}`;
+    else d += `M${at}h0.01`;
+    last = ts;
+  });
+  return d + close();
+}
+
+export function LineChart(p: Props) {
+  const box = useRef<HTMLDivElement>(null);
+  const width = useWidth(box);
 
   const { times, from, to, hover } = p;
   const all = p.series.flatMap((s) => s.values).filter((v): v is number => v !== null);
@@ -67,23 +92,7 @@ export function LineChart(p: Props) {
   const x = (ts: number) => M.left + ((ts - from) / (to - from)) * (right - M.left);
   const y = (v: number) => bottom - (Math.min(v, max) / max) * (bottom - M.top);
 
-  const path = (values: (number | null)[], area = false) => {
-    let d = "";
-    let last: number | null = null;
-    const close = () => (area && last !== null ? `V${bottom}Z` : "");
-    values.forEach((v, i) => {
-      if (v === null) return;
-      const ts = times[i]!;
-      // 缺数据的时段断开，不连线，否则离线期间看起来像有数据。
-      // h0.01 让孤立的单个点也能靠圆形线帽显示出来。
-      const at = `${x(ts).toFixed(1)} ${y(v).toFixed(1)}`;
-      if (last !== null && ts - last <= p.step * 1.5) d += `L${at}`;
-      else if (area) d += `${close()}M${x(ts).toFixed(1)} ${bottom}L${at}`;
-      else d += `M${at}h0.01`;
-      last = ts;
-    });
-    return d + close();
-  };
+  const path = (values: (number | null)[], area = false) => linePath(times, values, p.step, x, y, area ? bottom : undefined);
 
   const onPointer = (event: PointerEvent<HTMLDivElement>) => {
     const px = event.clientX - event.currentTarget.getBoundingClientRect().left;

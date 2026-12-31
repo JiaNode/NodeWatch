@@ -70,6 +70,13 @@ export function shortDuration(secs: number): string {
   return secs < 86400 ? `${Math.floor(secs / 3600)} 小时` : `${Math.floor(secs / 86400)} 天`;
 }
 
+/** 精确到分钟的时长，例如“7 小时 30 分钟”。 */
+export function spanText(secs: number): string {
+  const minutes = Math.round(secs / 60);
+  const parts: [number, string][] = [[Math.floor(minutes / 1440), "天"], [Math.floor((minutes % 1440) / 60), "小时"], [minutes % 60, "分钟"]];
+  return parts.filter(([n]) => n > 0).map(([n, unit]) => `${n} ${unit}`).join(" ") || "0 分钟";
+}
+
 export const systemText = (host: Node["host"]) =>
   [(host.platform || host.os).replace(/^[a-z]/, (c) => c.toUpperCase()) || "等待首次上报", host.cpu_cores > 0 && `${host.cpu_cores} 核`].filter(Boolean).join(" · ");
 
