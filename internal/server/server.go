@@ -38,7 +38,7 @@ type Config struct {
 	TrustProxy bool      // 从 X-Forwarded-For 最后一项取客户端 IP
 	Web        fs.FS     // 前端静态文件
 	GeoIP      *geoip.DB // 可为 nil
-	// AllowPrivateWebhook 允许 Webhook 使用 HTTP 和内网地址
+	// AllowPrivateWebhook 允许 Webhook 和 Bark 使用 HTTP，并允许它们和邮件服务器使用内网地址
 	AllowPrivateWebhook bool
 	// AllowPrivateSite 允许网站监测访问内网和本机地址
 	AllowPrivateSite bool

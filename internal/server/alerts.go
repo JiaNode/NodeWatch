@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -34,6 +35,8 @@ type alertSettings struct {
 	Traffic  bool                  `json:"traffic"`
 	Telegram telegramConfig        `json:"telegram"`
 	Webhook  webhookConfig         `json:"webhook"`
+	Bark     barkConfig            `json:"bark"`
+	Email    emailConfig           `json:"email"`
 	Rules    map[string]metricRule `json:"rules"`
 	Sites    bool                  `json:"sites"` // 网站异常和证书到期
 }
@@ -44,12 +47,19 @@ func (a alertSettings) channelEnabled(name string) bool {
 		return a.Telegram.Enabled
 	case channelWebhook:
 		return a.Webhook.Enabled
+	case channelBark:
+		return a.Bark.Enabled
+	case channelEmail:
+		return a.Email.Enabled
 	}
 	return false
 }
 
+func (a alertSettings) anyChannel() bool { return slices.ContainsFunc(channels, a.channelEnabled) }
+
 func (s *Server) alertSettings() (alertSettings, error) {
-	cfg := alertSettings{GraceSec: defaultGraceSec, Expiry: true, Traffic: true, Sites: true, Rules: defaultRules()}
+	cfg := alertSettings{GraceSec: defaultGraceSec, Expiry: true, Traffic: true, Sites: true, Rules: defaultRules(),
+		Bark: barkConfig{Server: defaultBarkServer}, Email: emailConfig{Port: 465, Security: smtpTLS, To: []string{}}}
 	err := s.Store.Setting(alertSettingsKey, &cfg)
 	return cfg, err
 }
@@ -276,13 +286,13 @@ func (s *Server) deliver() error {
 		}
 		now := s.Now()
 		switch {
-		case sendErr == nil:
+		case s.delivered(d.Channel, sendErr):
 			err = s.Store.DeleteDelivery(d.ID)
 		case now.Sub(time.Unix(d.CreatedAt, 0)) >= giveUpAfter:
-			s.logError(channelNames[d.Channel]+" 通知多次发送失败，已放弃", sendErr)
+			s.logError(channelNames[d.Channel]+"通知多次发送失败，已放弃", sendErr)
 			err = s.Store.DeleteDelivery(d.ID)
 		default:
-			s.systemLog(store.LogWarn, channelNames[d.Channel]+" 通知发送失败，稍后重试："+sendErr.Error())
+			s.systemLog(store.LogWarn, channelNames[d.Channel]+"通知发送失败，稍后重试："+sendErr.Error())
 			backoff := min(30*time.Second<<min(d.Attempts, 10), maxRetryBackoff)
 			err = s.Store.RetryDelivery(d.ID, now.Add(backoff), cleanText(sendErr.Error(), 300))
 		}
@@ -323,8 +333,13 @@ func (s *Server) getAlerts(w http.ResponseWriter, _ *http.Request, _, _ string) 
 		"sites":     cfg.Sites,
 		"telegram":  map[string]any{"enabled": cfg.Telegram.Enabled, "chat_id": cfg.Telegram.ChatID, "has_token": cfg.Telegram.Token != ""},
 		"webhook":   map[string]any{"enabled": cfg.Webhook.Enabled, "url_hint": urlHint(cfg.Webhook.URL), "has_secret": cfg.Webhook.Secret != ""},
-		"backlog":   backlog,
-		"events":    events,
+		"bark":      map[string]any{"enabled": cfg.Bark.Enabled, "server": cfg.Bark.Server, "has_key": cfg.Bark.Key != ""},
+		"email": map[string]any{
+			"enabled": cfg.Email.Enabled, "host": cfg.Email.Host, "port": cfg.Email.Port, "security": cfg.Email.Security,
+			"username": cfg.Email.Username, "from": cfg.Email.From, "to": cfg.Email.To, "has_password": cfg.Email.Password != "",
+		},
+		"backlog": backlog,
+		"events":  events,
 	})
 }
 
@@ -350,6 +365,21 @@ func (s *Server) putAlerts(w http.ResponseWriter, r *http.Request, _, user strin
 			URL     *string `json:"url"`
 			Secret  *string `json:"secret"`
 		} `json:"webhook"`
+		Bark *struct { // 省略 Bark 或 Email 时保留原值
+			Enabled bool    `json:"enabled"`
+			Server  string  `json:"server"`
+			Key     *string `json:"key"`
+		} `json:"bark"`
+		Email *struct {
+			Enabled  bool     `json:"enabled"`
+			Host     string   `json:"host"`
+			Port     int      `json:"port"`
+			Security string   `json:"security"`
+			Username string   `json:"username"`
+			Password *string  `json:"password"`
+			From     string   `json:"from"`
+			To       []string `json:"to"`
+		} `json:"email"`
 	}
 	if !readJSON(w, r, &req) {
 		return
@@ -374,6 +404,21 @@ func (s *Server) putAlerts(w http.ResponseWriter, r *http.Request, _, user strin
 		if src != nil {
 			*dst = strings.TrimSpace(*src)
 		}
+	}
+	if v := req.Bark; v != nil {
+		cfg.Bark.Enabled, cfg.Bark.Server = v.Enabled, v.Server
+		if v.Key != nil {
+			cfg.Bark.Key = *v.Key
+		}
+		cfg.Bark.normalize()
+	}
+	if v := req.Email; v != nil {
+		password := cfg.Email.Password
+		if v.Password != nil {
+			password = *v.Password
+		}
+		cfg.Email = emailConfig{v.Enabled, v.Host, v.Port, v.Security, v.Username, password, v.From, v.To}
+		cfg.Email.normalize()
 	}
 	maps.Copy(cfg.Rules, req.Rules)
 	if req.Sites != nil {
@@ -412,6 +457,12 @@ func (s *Server) validateAlerts(c alertSettings) string {
 			return err.Error()
 		}
 	}
+	if err := s.notify.checkBark(c.Bark); err != nil {
+		return err.Error()
+	}
+	if err := c.Email.check(); err != nil {
+		return err.Error()
+	}
 	return ""
 }
 
@@ -434,10 +485,10 @@ func (s *Server) testAlert(w http.ResponseWriter, r *http.Request, _, user strin
 	}
 	m := newMessage("test", "✅ NodeWatch 测试通知", []messageNode{}, s.Now(), nil)
 	if err := s.notify.send(r.Context(), req.Channel, cfg, m); err != nil {
-		s.systemLog(store.LogWarn, channelNames[req.Channel]+" 测试通知发送失败："+err.Error())
+		s.systemLog(store.LogWarn, channelNames[req.Channel]+"测试通知发送失败："+err.Error())
 		fail(w, http.StatusBadGateway, "发送失败："+err.Error())
 		return
 	}
-	s.audit(r, user, "发送 "+channelNames[req.Channel]+" 测试通知")
+	s.audit(r, user, "发送 "+channelNames[req.Channel]+"测试通知")
 	w.WriteHeader(http.StatusNoContent)
 }

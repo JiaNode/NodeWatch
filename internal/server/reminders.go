@@ -36,7 +36,7 @@ func (s *Server) checkReminders() error {
 	if err != nil || !cfg.Enabled || (!cfg.Expiry && !cfg.Traffic) {
 		return err
 	}
-	if !cfg.Telegram.Enabled && !cfg.Webhook.Enabled {
+	if !cfg.anyChannel() {
 		return nil // 没有渠道时不标记为已提醒，等配置好再发
 	}
 	now := s.Now()

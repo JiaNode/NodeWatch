@@ -118,7 +118,7 @@ func (s *Server) alertSites() error {
 			resolved[event.ID] = m.RecoveredAt
 			up = append(up, m)
 		}
-		if days := certDays(v.CertExpiresAt, now); v.CertExpiresAt > 0 && days <= 14 && (cfg.Telegram.Enabled || cfg.Webhook.Enabled) {
+		if days := certDays(v.CertExpiresAt, now); v.CertExpiresAt > 0 && days <= 14 && cfg.anyChannel() {
 			// 换新证书后到期时间改变，提醒随之重新计算
 			key := fmt.Sprintf("cert:%d:%d:", v.ID, v.CertExpiresAt)
 			own, also := key+"14", ""

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -25,12 +26,15 @@ import (
 const (
 	channelTelegram = "telegram"
 	channelWebhook  = "webhook"
+	channelBark     = "bark"
+	channelEmail    = "email"
 	sendTimeout     = 10 * time.Second
 )
 
-var channels = []string{channelTelegram, channelWebhook}
+var channels = []string{channelTelegram, channelWebhook, channelBark, channelEmail}
 
-var channelNames = map[string]string{channelTelegram: "Telegram", channelWebhook: "Webhook"}
+// 用于日志，后面直接接中文，所以英文名带空格。
+var channelNames = map[string]string{channelTelegram: "Telegram ", channelWebhook: "Webhook ", channelBark: "Bark ", channelEmail: "邮件"}
 
 type telegramConfig struct {
 	Enabled bool   `json:"enabled"`
@@ -75,8 +79,10 @@ type messageNode struct {
 type notifier struct {
 	telegramAPI string
 	telegram    *http.Client
-	webhook     *http.Client
-	private     bool // 允许 Webhook 使用 HTTP 和内网地址
+	webhook     *http.Client // 也用于 Bark
+	dial        func(ctx context.Context, network, address string) (net.Conn, error)
+	smtpRoots   *x509.CertPool // 为空时用系统证书；测试中替换
+	private     bool           // 允许 Webhook、Bark 使用 HTTP，并允许它们和邮件服务器使用内网地址
 }
 
 func newNotifier(allowPrivate bool) *notifier {
@@ -98,6 +104,7 @@ func newNotifier(allowPrivate bool) *notifier {
 		webhook: &http.Client{Timeout: sendTimeout, CheckRedirect: noRedirect, Transport: &http.Transport{
 			DialContext: dialer.DialContext, TLSHandshakeTimeout: sendTimeout, ForceAttemptHTTP2: true, IdleConnTimeout: time.Minute,
 		}},
+		dial:    dialer.DialContext,
 		private: allowPrivate,
 	}
 }
@@ -122,6 +129,10 @@ func (n *notifier) send(ctx context.Context, channel string, cfg alertSettings, 
 		return n.sendTelegram(ctx, cfg.Telegram, m)
 	case channelWebhook:
 		return n.sendWebhook(ctx, cfg.Webhook, m)
+	case channelBark:
+		return n.sendBark(ctx, cfg.Bark, m)
+	case channelEmail:
+		return n.sendEmail(ctx, cfg.Email, m)
 	}
 	return fmt.Errorf("未知渠道 %q", channel)
 }

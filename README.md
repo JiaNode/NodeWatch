@@ -64,7 +64,7 @@ make test      # go vet + go test -race
 | `-interval` | `3` | agent 采集间隔，1–60 秒 |
 | `-trust-proxy` | 关 | 从 `X-Forwarded-For` 取客户端 IP，仅用于反向代理之后 |
 | `-allow-http` | 关 | 允许非本机地址使用明文 HTTP（不安全） |
-| `-allow-private-webhook` | 关 | 允许 Webhook 使用 HTTP 和内网地址 |
+| `-allow-private-webhook` | 关 | 允许 Webhook 和 Bark 使用 HTTP，并允许它们和邮件服务器使用内网地址 |
 | `-allow-private-site` | 关 | 允许网站监测访问内网和本机地址 |
 
 ### nodewatch-agent
@@ -272,7 +272,7 @@ ExecStart=/usr/local/bin/nodewatch-agent run -config /var/lib/nodewatch-agent/ag
 
 ## 通知
 
-点“通知”设置，支持离线/恢复、资源和延迟超限、网站异常和证书到期、节点到期（前 7 天和前 1 天）和月流量（80% 和 100%）。到期和流量提醒每个阈值每个周期只发一次。
+可通过 Telegram、Bark、邮件和 Webhook 发送，能同时开启多个。点“通知”设置，支持离线/恢复、资源和延迟超限、网站异常和证书到期、节点到期（前 7 天和前 1 天）和月流量（80% 和 100%）。到期和流量提醒每个阈值每个周期只发一次。
 
 ### 离线告警
 
@@ -294,6 +294,30 @@ ExecStart=/usr/local/bin/nodewatch-agent run -config /var/lib/nodewatch-agent/ag
 - 允许缺少五分之一的数据（例如 10 分钟内缺 2 分钟），再少则不判断，保持原状态。节点离线时也不判断，由离线告警负责。
 - 同一轮的变化合并成一条通知；面板重启不会重复通知。
 - 关闭某项告警，或删除节点、监测目标时，未恢复的记录直接结束，不发送恢复通知。
+
+### Bark
+
+填写 Bark App 里的设备 Key，或直接粘贴 App 里复制的整个链接。默认使用官方服务器 `https://api.day.app`，自建服务器（需要支持 `/push` 接口的 bark-server 2.x）可修改地址。
+
+- 离线、资源和延迟超限、网站异常会以“时效性通知”发送，专注模式下也会显示；恢复和到期等提醒为普通通知。
+- 内容过长时会截断，因为苹果限制了推送的大小。
+- 通知内容会经过 Bark 服务器和苹果，没有使用 Bark 的加密推送。
+
+### 邮件
+
+填写 SMTP 服务器、端口、加密方式、账号和收件人（最多 10 个）。常见邮箱：
+
+| 邮箱 | 服务器 | 加密方式和端口 |
+|---|---|---|
+| QQ 邮箱 | `smtp.qq.com` | SSL/TLS，465 |
+| 163 邮箱 | `smtp.163.com` | SSL/TLS，465 |
+| Gmail | `smtp.gmail.com` | SSL/TLS 465，或 STARTTLS 587 |
+
+- 这些邮箱要填授权码或应用专用密码，不是登录密码。
+- 只使用加密连接并验证证书，服务器不支持时直接报错，不会退回明文。
+- 支持 `PLAIN` 和 `LOGIN` 登录，不支持 OAuth，因此只允许 OAuth 登录的邮箱无法使用。
+- 部分收件人被拒绝时，其他人仍会收到，不会重试；被拒绝的情况记录在日志中。
+- 许多云服务器封锁 25 端口，请使用 465 或 587。
 
 ### Webhook
 
@@ -320,7 +344,7 @@ ExecStart=/usr/local/bin/nodewatch-agent run -config /var/lib/nodewatch-agent/ag
 - 设置签名密钥后，请求会带 `X-NodeWatch-Timestamp` 和 `X-NodeWatch-Signature`。签名为 `sha256=` 加上 `HMAC-SHA256(密钥, 时间戳 + "." + 请求体)` 的十六进制值；接收方应同时拒绝时间戳过旧的请求。
 - 默认只允许 HTTPS 和公网地址。要发往内网服务，用 `-allow-private-webhook` 启动面板。
 
-Bot Token、Webhook 地址和签名密钥在数据库中是明文，接口不会返回它们。
+Bot Token、Bark 设备 Key、邮箱密码、Webhook 地址和签名密钥在数据库中是明文，接口不会返回它们。
 
 ## 日志
 
@@ -335,7 +359,7 @@ Bot Token、Webhook 地址和签名密钥在数据库中是明文，接口不会
 
 - 保留 90 天；每个类别的每个级别最多 5000 条，超出时删除最早的。
 - 10 分钟内重复的警告、错误和节点事件合并成一条并计数，管理操作始终逐条记录。
-- 不记录密码、验证码、密钥、Webhook 地址，以及登录失败时输入的用户名。
+- 不记录密码、验证码、密钥、Webhook 和邮箱地址，以及登录失败时输入的用户名。
 - 日志不能在面板里修改或删除。能读写服务器上数据库文件的人仍可改动它，需要防篡改时请把系统日志转存到别处。
 - 同样的内容也会输出到标准输出，用 systemd 部署时可运行 `journalctl -u nodewatch-server -f` 查看。agent 的日志只在各自的机器上。
 
@@ -437,7 +461,7 @@ curl "$BASE/api/v1/public/status"    # 状态页未开启时返回 404
 
 ### 权限边界
 
-修改通知渠道（Telegram / Webhook）需要重新输入密码（启用两步验证时还需验证码），防止会话被盗后被用来转移告警或滥用已存密钥签名。
+修改通知设置（包括各通知渠道）需要重新输入密码（启用两步验证时还需验证码），防止会话被盗后被用来转移告警或滥用已存密钥签名。
 
 API Key 不能管理账号、两步验证、通知、延迟监测目标、状态页或其他 API Key，也不能查看日志。`nodes:write` 可以删除节点，也可以通过修改 `meta.public` 让节点显示在已开启的公开状态页上（包括状态页中已打开的图表、价格等内容），请只在需要时授予。使用反向代理时必须加 `-trust-proxy`，IP 白名单才能识别真实来源。
 

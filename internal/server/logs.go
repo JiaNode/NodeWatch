@@ -140,6 +140,14 @@ func describeAlertChange(a, b alertSettings) string {
 	toggle(" Webhook", a.Webhook.Enabled, b.Webhook.Enabled)
 	changed(" Webhook 地址", a.Webhook.URL != b.Webhook.URL)
 	changed(" Webhook 签名密钥", a.Webhook.Secret != b.Webhook.Secret)
+	toggle(" Bark", a.Bark.Enabled, b.Bark.Enabled)
+	changed(" Bark 服务器", a.Bark.Server != b.Bark.Server)
+	changed(" Bark 设备 Key", a.Bark.Key != b.Bark.Key)
+	toggle("邮件", a.Email.Enabled, b.Email.Enabled)
+	changed("邮件收件人", !slices.Equal(a.Email.To, b.Email.To))
+	x, y := a.Email, b.Email
+	x.Enabled, y.Enabled, x.To, y.To = false, false, nil, nil
+	changed("邮件服务器设置", !reflect.DeepEqual(x, y))
 	if len(out) == 0 {
 		return "没有变化"
 	}

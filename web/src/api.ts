@@ -225,7 +225,18 @@ export interface History {
   points: Point[];
 }
 
-export type Channel = "telegram" | "webhook";
+export type Channel = "telegram" | "webhook" | "bark" | "email";
+
+export interface EmailSettings {
+  enabled: boolean;
+  host: string;
+  port: number;
+  security: "tls" | "starttls";
+  username: string;
+  /** 留空时用 username。 */
+  from: string;
+  to: string[];
+}
 
 export type RuleKind = "cpu" | "mem" | "disk" | "latency" | "loss";
 
@@ -276,6 +287,8 @@ export interface Alerts {
   sites: boolean;
   telegram: { enabled: boolean; chat_id: string; has_token: boolean };
   webhook: { enabled: boolean; url_hint: string; has_secret: boolean };
+  bark: { enabled: boolean; server: string; has_key: boolean };
+  email: EmailSettings & { has_password: boolean };
   backlog: Record<Channel, { pending: number; last_error: string }>;
   events: AlertEvent[];
 }
@@ -292,6 +305,8 @@ export interface AlertsUpdate {
   sites: boolean;
   telegram: { enabled: boolean; chat_id: string; token?: string };
   webhook: { enabled: boolean; url?: string; secret?: string };
+  bark: { enabled: boolean; server: string; key?: string };
+  email: EmailSettings & { password?: string };
 }
 
 export type LogCategory = "auth" | "action" | "node" | "system";

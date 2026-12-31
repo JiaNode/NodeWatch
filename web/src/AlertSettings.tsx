@@ -5,7 +5,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import { type AlertEvent, type AlertRule, type Alerts, type AlertsUpdate, api, type Channel, type RuleKind } from "./api";
+import { type AlertEvent, type AlertRule, type Alerts, type AlertsUpdate, api, type Channel, type EmailSettings, type RuleKind } from "./api";
 import { ErrorText, errorMessage } from "./common";
 import { Actions, Field, Toggle, useSubmit } from "./form";
 import { dateTime, duration } from "./format";
@@ -39,7 +39,7 @@ export function AlertSettings() {
   const [saved, setSaved] = useState(false);
 
   return (
-    <SettingsPage description="节点离线、资源或延迟异常、网站打不开、即将到期或流量不足时，通过 Telegram 或 Webhook 通知你。">
+    <SettingsPage description="节点离线、资源或延迟异常、网站打不开、即将到期或流量不足时，通过 Telegram、Bark、邮件或 Webhook 通知你。">
       <ErrorText>{error}</ErrorText>
       {!data && !error && <p className="text-sm text-muted-foreground">加载中…</p>}
       {/* key 变化时重建表单，让密钥输入框在保存后清空 */}
@@ -63,12 +63,15 @@ export function AlertSettings() {
 function SettingsForm({ data, saved, onEdit, onSaved }: { data: Alerts; saved: boolean; onEdit: () => void; onSaved: () => Promise<void> }) {
   const [telegram, setTelegram] = useState(data.telegram.enabled);
   const [webhook, setWebhook] = useState(data.webhook.enabled);
+  const [bark, setBark] = useState(data.bark.enabled);
+  const [email, setEmail] = useState(data.email.enabled);
   const [totp, setTotp] = useState(false);
   useEffect(() => {
     api.totp().then((s) => setTotp(s.enabled), () => {});
   }, []);
   const { busy, error, submit } = useSubmit(async (form) => {
     const text = (name: string) => String(form.get(name) ?? "").trim();
+    const { has_password: _, ...savedEmail } = data.email; // 接口不接受只读字段
     const update: AlertsUpdate = {
       password: text("password"),
       code: text("code"),
@@ -86,7 +89,21 @@ function SettingsForm({ data, saved, onEdit, onSaved }: { data: Alerts; saved: b
       ) as Record<RuleKind, AlertRule>,
       telegram: { enabled: telegram, chat_id: telegram ? text("chat_id") : data.telegram.chat_id },
       webhook: { enabled: webhook },
+      bark: { enabled: bark, server: bark ? text("bark_server") : data.bark.server },
+      email: email
+        ? {
+            enabled: true,
+            host: text("smtp_host"),
+            port: Number(form.get("smtp_port")),
+            security: text("smtp_security") as EmailSettings["security"],
+            username: text("smtp_username"),
+            from: text("smtp_from"),
+            to: text("smtp_to").split(/[\s,;，；、]+/).filter(Boolean),
+          }
+        : { ...savedEmail, enabled: false },
     };
+    if (text("bark_key")) update.bark.key = text("bark_key");
+    if (form.get("smtp_password")) update.email.password = String(form.get("smtp_password"));
     if (text("token")) update.telegram.token = text("token");
     if (text("url")) update.webhook.url = text("url");
     if (text("secret")) update.webhook.secret = text("secret");
@@ -132,6 +149,25 @@ function SettingsForm({ data, saved, onEdit, onSaved }: { data: Alerts; saved: b
             </div>
           )}
           <ChannelStatus channel="telegram" data={data} />
+        </div>
+        <div className="grid gap-4 rounded-lg border p-4">
+          <Toggle label="Bark" hint="推送到 iPhone 或 iPad" checked={bark} onChange={setBark} />
+          {bark && (
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="设备 Key" hint="也可以粘贴 Bark App 里复制的整个链接">
+                <Input name="bark_key" type="password" autoComplete="off" required={!data.bark.has_key} placeholder={data.bark.has_key ? "已设置，留空则不修改" : ""} />
+              </Field>
+              <Field label="服务器" hint="自己搭建了 Bark 服务器时才需要改">
+                <Input name="bark_server" type="url" defaultValue={data.bark.server} autoComplete="off" required />
+              </Field>
+            </div>
+          )}
+          <ChannelStatus channel="bark" data={data} />
+        </div>
+        <div className="grid gap-4 rounded-lg border p-4">
+          <Toggle label="邮件" checked={email} onChange={setEmail} />
+          {email && <EmailFields data={data.email} />}
+          <ChannelStatus channel="email" data={data} />
         </div>
         <div className="grid gap-4 rounded-lg border p-4">
           <Toggle label="Webhook" checked={webhook} onChange={setWebhook} />
@@ -196,6 +232,47 @@ function RuleFields({ kind, label, unit, max, hint, rule }: (typeof RULES)[numbe
           </Field>
         </div>
       )}
+    </div>
+  );
+}
+
+function EmailFields({ data }: { data: Alerts["email"] }) {
+  const [port, setPort] = useState(String(data.port));
+  return (
+    <div className="grid gap-4 sm:grid-cols-2">
+      <Field label="SMTP 服务器">
+        <Input name="smtp_host" defaultValue={data.host} autoComplete="off" required placeholder="例如 smtp.qq.com" />
+      </Field>
+      <div className="grid grid-cols-[1fr_6rem] gap-4">
+        <Field label="加密方式">
+          <NativeSelect
+            name="smtp_security"
+            defaultValue={data.security}
+            onChange={(e) => {
+              // 只在端口还是常用值时跟着改，不覆盖自定义端口
+              if (port === "465" || port === "587") setPort(e.target.value === "tls" ? "465" : "587");
+            }}
+          >
+            <NativeSelectOption value="tls">SSL/TLS</NativeSelectOption>
+            <NativeSelectOption value="starttls">STARTTLS</NativeSelectOption>
+          </NativeSelect>
+        </Field>
+        <Field label="端口">
+          <Input name="smtp_port" type="number" inputMode="numeric" min={1} max={65535} required value={port} onChange={(e) => setPort(e.target.value)} />
+        </Field>
+      </div>
+      <Field label="账号">
+        <Input name="smtp_username" defaultValue={data.username} autoComplete="off" placeholder="例如 name@qq.com" />
+      </Field>
+      <Field label="密码或授权码" hint="QQ、163、Gmail 等要填授权码或应用专用密码，不是登录密码">
+        <Input name="smtp_password" type="password" autoComplete="new-password" placeholder={data.has_password ? "已设置，留空则不修改" : ""} />
+      </Field>
+      <Field label="收件人" hint="最多 10 个，用逗号分隔">
+        <Input name="smtp_to" defaultValue={data.to.join(", ")} autoComplete="off" required placeholder="name@example.com" />
+      </Field>
+      <Field label="发件人（可选）" hint="留空时使用账号">
+        <Input name="smtp_from" defaultValue={data.from} autoComplete="off" />
+      </Field>
     </div>
   );
 }

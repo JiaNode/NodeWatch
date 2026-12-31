@@ -66,7 +66,7 @@ func run(args []string) error {
 	interval := f.Int("interval", 3, "agent 采集间隔（秒）")
 	trustProxy := f.Bool("trust-proxy", false, "信任反向代理追加的 X-Forwarded-For；仅当面板只能经由代理访问时开启")
 	allowHTTP := f.Bool("allow-http", false, "允许 public-url 对非本机地址使用明文 HTTP（不安全）")
-	allowPrivate := f.Bool("allow-private-webhook", false, "允许 Webhook 使用 HTTP 和内网地址")
+	allowPrivate := f.Bool("allow-private-webhook", false, "允许 Webhook 和 Bark 使用 HTTP，并允许它们和邮件服务器使用内网地址")
 	allowPrivateSite := f.Bool("allow-private-site", false, "允许网站监测访问内网和本机地址")
 	f.Parse(args)
 
