@@ -140,8 +140,8 @@ type historyQuery struct {
 }
 
 // historyRange 解析 from、to 并选择精度；失败时已写入响应。
-func (s *Server) historyRange(w http.ResponseWriter, r *http.Request) (historyQuery, bool) {
-	q := historyQuery{id: r.PathValue("id"), base: store.MinuteStep}
+func (s *Server) historyRange(w http.ResponseWriter, r *http.Request, id string) (historyQuery, bool) {
+	q := historyQuery{id: id, base: store.MinuteStep}
 	if !s.hub.has(q.id) {
 		fail(w, http.StatusNotFound, "节点不存在")
 		return q, false
@@ -165,14 +165,19 @@ func (s *Server) historyRange(w http.ResponseWriter, r *http.Request) (historyQu
 }
 
 func (s *Server) nodeHistory(w http.ResponseWriter, r *http.Request, _, _ string) {
-	q, ok := s.historyRange(w, r)
+	q, ok := s.historyRange(w, r, r.PathValue("id"))
 	if !ok {
 		return
 	}
-	points, err := s.Store.History(q.id, q.from, q.to, q.step, q.base)
+	data, err := s.historyData(q)
 	if err != nil {
 		s.internal(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"from": q.from, "to": q.to, "step": q.step, "points": points})
+	writeJSON(w, http.StatusOK, data)
+}
+
+func (s *Server) historyData(q historyQuery) (any, error) {
+	points, err := s.Store.History(q.id, q.from, q.to, q.step, q.base)
+	return map[string]any{"from": q.from, "to": q.to, "step": q.step, "points": points}, err
 }

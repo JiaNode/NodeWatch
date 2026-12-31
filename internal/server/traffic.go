@@ -139,16 +139,37 @@ type dayTraffic struct {
 
 // nodeTraffic 返回最近 days 天的每日流量（没有数据的日期为 0）和当前计费周期。
 func (s *Server) nodeTraffic(w http.ResponseWriter, r *http.Request, _, _ string) {
+	days, ok := trafficDays(w, r)
+	if !ok {
+		return
+	}
 	id := r.PathValue("id")
+	if !s.hub.has(id) {
+		fail(w, http.StatusNotFound, "节点不存在")
+		return
+	}
+	data, err := s.trafficData(id, days)
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, data)
+}
+
+// trafficDays 解析 days；失败时已写入响应。
+func trafficDays(w http.ResponseWriter, r *http.Request) (int, bool) {
 	days, err := strconv.Atoi(r.URL.Query().Get("days"))
 	if err != nil || days < 1 || days > 400 {
 		fail(w, http.StatusBadRequest, "days 应为 1–400")
-		return
+		return 0, false
 	}
+	return days, true
+}
+
+func (s *Server) trafficData(id string, days int) (any, error) {
 	resetDay, ok := s.hub.resetDay(id)
 	if !ok {
-		fail(w, http.StatusNotFound, "节点不存在")
-		return
+		return nil, store.ErrNotFound
 	}
 	now := s.Now()
 	// 用中午计算日期，避免夏令时切换日跳过或重复一天。
@@ -156,8 +177,7 @@ func (s *Server) nodeTraffic(w http.ResponseWriter, r *http.Request, _, _ string
 	first := noon.AddDate(0, 0, 1-days)
 	data, err := s.Store.NodeTraffic(id, dayKey(first))
 	if err != nil {
-		s.internal(w, err)
-		return
+		return nil, err
 	}
 	out := make([]dayTraffic, 0, days)
 	for i := range days {
@@ -170,9 +190,9 @@ func (s *Server) nodeTraffic(w http.ResponseWriter, r *http.Request, _, _ string
 	for periodStart(next, resetDay).Equal(start) {
 		next = next.AddDate(0, 0, 1)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	return map[string]any{
 		"days": out, "period_start": start.Format(time.DateOnly), "next_reset": next.Format(time.DateOnly),
-	})
+	}, nil
 }
 
 func (h *hub) resetDay(id string) (int, bool) {

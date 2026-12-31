@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, type History, type Node } from "./api";
+import { api, type History, type HistorySource, type Node } from "./api";
 import { bytes } from "./format";
 import { ChartGrid, ChartSkeleton } from "./ChartCard";
 import { Empty, ErrorText, errorMessage } from "./common";
@@ -78,8 +78,8 @@ export function SinceNote({ since }: { since: number | null }) {
 
 export const stepLabel = (step: number) => (step < 3600 ? `${step / 60} 分钟` : `${step / 3600} 小时`);
 
-export function Performance({ node, range, table }: { node: Node; range: number; table: boolean }) {
-  const { data, since, loading, error } = useRange<History>(range, (from, to) => api.history(node.id, from, to), (d) => d.points[0]?.ts, node.id);
+export function Performance({ node, range, table, source = api }: { node: Node; range: number; table: boolean; source?: HistorySource }) {
+  const { data, since, loading, error } = useRange<History>(range, (from, to) => source.history(node.id, from, to), (d) => d.points[0]?.ts, node.id);
   const [hover, setHover] = useState<number | null>(null);
   const points = data?.points ?? [];
   const mem = points.map((p) => ratio(p.mem_used, p.mem_total));

@@ -1,0 +1,50 @@
+import type { ReactNode } from "react";
+import { Card } from "@/components/ui/card";
+import type { Node } from "./api";
+import { bytes, dateTime, duration } from "./format";
+
+export function System({ node }: { node: Node }) {
+  const { host, metrics: m } = node;
+  const loads = [m?.load1, m?.load5, m?.load15];
+  const facts: [string, ReactNode][] = [
+    ["主机名", host.hostname],
+    ["系统", [host.platform || host.os, host.arch].filter(Boolean).join(" · ")],
+    ["内核", host.kernel],
+    ["虚拟化", host.virt],
+    ["CPU", host.cpu_model && `${host.cpu_model}（${host.cpu_physical_cores ? `${host.cpu_physical_cores} 物理核心，` : ""}${host.cpu_cores} 逻辑核心）`],
+    ["内存", m && m.mem_total > 0 && `${bytes(m.mem_used)} / ${bytes(m.mem_total)}`],
+    ["交换分区", m && (m.swap_total > 0 ? `${bytes(m.swap_used)} / ${bytes(m.swap_total)}` : "未启用")],
+    ["磁盘", m && m.disk_total > 0 && `${bytes(m.disk_used)} / ${bytes(m.disk_total)}`],
+    ["负载（1 / 5 / 15 分钟）", loads.some((v) => typeof v === "number") && loads.map((v) => v?.toFixed(2) ?? "—").join(" / ")],
+    ...(m?.gpus ?? []).map((g, i): [string, ReactNode] => [
+      m!.gpus!.length > 1 ? `GPU ${i + 1}` : "GPU",
+      [
+        g.name,
+        g.usage !== null && `使用率 ${g.usage.toFixed(0)}%`,
+        g.mem_total > 0 && `显存 ${bytes(g.mem_used)} / ${bytes(g.mem_total)}`,
+        g.temp !== null && `${g.temp.toFixed(0)} °C`,
+      ].filter(Boolean).join(" · "),
+    ]),
+    ["CPU 温度", typeof m?.temp === "number" && `${m.temp.toFixed(0)} °C`],
+    ["TCP / UDP 连接数", typeof m?.tcp === "number" && `${m.tcp} / ${m.udp ?? "—"}`],
+    ["进程数", m?.processes],
+    ["已运行", m && m.uptime > 0 && duration(m.uptime)],
+    ["连接来源 IP", node.ip],
+    ["地区", node.region && `${node.region}${node.region_source === "manual" ? "" : "（自动识别）"}`],
+    ["agent 版本", host.agent_version],
+    ["添加时间", dateTime(node.created_at)],
+    ["最后在线", node.online ? "现在" : node.last_seen > 0 && dateTime(node.last_seen)],
+  ];
+  return (
+    <Card className="p-5 md:p-6">
+      <dl className="grid gap-x-6 gap-y-5 text-sm sm:grid-cols-2 xl:grid-cols-3">
+        {facts.map(([label, value]) => (
+          <div key={label} className="min-w-0">
+            <dt className="text-xs text-muted-foreground">{label}</dt>
+            <dd className="mt-0.5 font-medium wrap-anywhere tabular-nums">{value || "—"}</dd>
+          </div>
+        ))}
+      </dl>
+    </Card>
+  );
+}

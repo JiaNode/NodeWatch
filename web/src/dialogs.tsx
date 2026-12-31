@@ -139,7 +139,7 @@ export function EditNode({ node, groups, onClose }: { node: Node; groups: string
               <Input name="public_note" defaultValue={meta.public_note} maxLength={200} />
             </Field>
             <div className="rounded-lg border p-4 sm:col-span-2">
-              <Toggle name="public" label="显示在公开状态页" hint="任何人都能看到名称、状态和资源占用" defaultChecked={meta.public} />
+              <Toggle name="public" label="显示在公开状态页" hint="任何人无需登录即可查看，公开哪些内容在“状态页”中设置" defaultChecked={meta.public} />
             </div>
           </TabsContent>
           <TabsContent forceMount value="billing" data-tab="billing" className={panel}>

@@ -6,7 +6,7 @@ import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { load, store } from "@/lib/storage";
 import { cn } from "@/lib/utils";
-import { api, type LatencyHistory, type Node } from "./api";
+import { api, type HistorySource, type LatencyHistory, type Node } from "./api";
 import { ChartGrid, ChartSkeleton } from "./ChartCard";
 import { Empty, ErrorText } from "./common";
 import { DataTable } from "./DataTable";
@@ -67,7 +67,7 @@ function loadHidden(): Set<number> {
 }
 
 /** 所选时段的数据；比总范围的精度更细时才采用。 */
-function useDetail(id: string, data: LatencyHistory | null, first: number, from: number, to: number, zoomed: boolean) {
+function useDetail(source: HistorySource, id: string, data: LatencyHistory | null, first: number, from: number, to: number, zoomed: boolean) {
   const [detail, setDetail] = useState<LatencyHistory | null>(null);
   const [failed, setFailed] = useState(false);
   const wanted = zoomed && data !== null && data.step > 60;
@@ -79,7 +79,7 @@ function useDetail(id: string, data: LatencyHistory | null, first: number, from:
     const timer = setTimeout(async () => {
       const pad = Math.ceil((to - from) / 40);
       try {
-        const next = await api.latency(id, Math.max(from - pad, first), Math.min(to + pad, data.to));
+        const next = await source.latency(id, Math.max(from - pad, first), Math.min(to + pad, data.to));
         if (current) setDetail(next);
       } catch {
         if (current) setFailed(true);
@@ -95,10 +95,10 @@ function useDetail(id: string, data: LatencyHistory | null, first: number, from:
   return { detail: usable ? detail : null, failed };
 }
 
-export function LatencyPanel({ node, range, table, mode }: { node: Node; range: number; table: boolean; mode: LatencyMode }) {
+export function LatencyPanel({ node, range, table, mode, source = api }: { node: Node; range: number; table: boolean; mode: LatencyMode; source?: HistorySource }) {
   const { data, since, stale, error } = useRange<LatencyHistory>(
     range,
-    (from, to) => api.latency(node.id, from, to),
+    (from, to) => source.latency(node.id, from, to),
     (d) => {
       const starts = d.probes.flatMap((p) => p.points.slice(0, 1).map((v) => v.ts));
       return starts.length ? Math.min(...starts) : undefined;
@@ -126,7 +126,7 @@ export function LatencyPanel({ node, range, table, mode }: { node: Node; range: 
     if (end - start >= min / 2) [from, to] = [start, end];
   }
   const zoomed = data !== null && (from > first || to < data.to);
-  const { detail, failed } = useDetail(node.id, data, first, from, to, zoomed);
+  const { detail, failed } = useDetail(source, node.id, data, first, from, to, zoomed);
   const shown = detail ?? data;
   const k = shown ? reach(to - from, shown.step) : 1;
 
@@ -150,8 +150,8 @@ export function LatencyPanel({ node, range, table, mode }: { node: Node; range: 
   if (!data.probes.length)
     return (
       <Empty title="这个节点还没有监测目标">
-        添加目标后，节点会每分钟测量一次延迟和丢包。
-        <Button asChild variant="outline" className="mt-4 flex"><a href="#/probes">去添加</a></Button>
+        {source === api && "添加目标后，节点会每分钟测量一次延迟和丢包。"}
+        {source === api && <Button asChild variant="outline" className="mt-4 flex"><a href="#/probes">去添加</a></Button>}
       </Empty>
     );
 

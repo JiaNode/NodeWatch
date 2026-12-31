@@ -184,35 +184,50 @@ func (h *hub) setHourly(id string, stats map[int64]latencyStats) {
 }
 
 func (s *Server) nodeLatency(w http.ResponseWriter, r *http.Request, _, _ string) {
-	q, ok := s.historyRange(w, r)
+	q, ok := s.historyRange(w, r, r.PathValue("id"))
 	if !ok {
 		return
 	}
-	probes, err := s.Store.Probes()
+	data, err := s.latencyData(q)
 	if err != nil {
 		s.internal(w, err)
 		return
+	}
+	writeJSON(w, http.StatusOK, data)
+}
+
+type latencySeries struct {
+	ID     int64                `json:"id"`
+	Name   string               `json:"name"`
+	Host   string               `json:"host,omitempty"`
+	Port   int                  `json:"port,omitempty"`
+	Points []store.LatencyPoint `json:"points"`
+}
+
+type latencyHistory struct {
+	From   int64           `json:"from"`
+	To     int64           `json:"to"`
+	Step   int64           `json:"step"`
+	Probes []latencySeries `json:"probes"`
+}
+
+func (s *Server) latencyData(q historyQuery) (latencyHistory, error) {
+	out := latencyHistory{From: q.from, To: q.to, Step: q.step, Probes: []latencySeries{}}
+	probes, err := s.Store.Probes()
+	if err != nil {
+		return out, err
 	}
 	points, err := s.Store.Latency(q.id, q.from, q.to, q.step, q.base)
 	if err != nil {
-		s.internal(w, err)
-		return
+		return out, err
 	}
-	type series struct {
-		ID     int64                `json:"id"`
-		Name   string               `json:"name"`
-		Host   string               `json:"host"`
-		Port   int                  `json:"port"`
-		Points []store.LatencyPoint `json:"points"`
-	}
-	out := []series{}
 	for _, p := range probes {
 		// 已不再检测但仍有历史的目标也返回
 		if assigned(p, q.id) || len(points[p.ID]) > 0 {
-			out = append(out, series{p.ID, p.Name, p.Host, p.Port, append([]store.LatencyPoint{}, points[p.ID]...)})
+			out.Probes = append(out.Probes, latencySeries{p.ID, p.Name, p.Host, p.Port, append([]store.LatencyPoint{}, points[p.ID]...)})
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"from": q.from, "to": q.to, "step": q.step, "probes": out})
+	return out, nil
 }
 
 // ---- 目标管理 ----

@@ -55,6 +55,8 @@ type Server struct {
 	enrollLimit   *limiter
 	totpLimit     *limiter
 	reauthLimit   *limiter
+	publicLimit   *limiter
+	publicCache   *publicCache
 	keyLogLimit   *limiter      // 被拒绝的 API Key 请求没有次数限制，只对日志限速
 	hashSlots     chan struct{} // 限制并发 Argon2，避免被登录请求耗尽内存
 	dummyHash     string
@@ -87,6 +89,8 @@ func New(cfg Config) (*Server, error) {
 		enrollLimit:   newLimiter(10, 15*time.Minute, cfg.Now),
 		totpLimit:     newLimiter(maxTOTPAttempts, 15*time.Minute, cfg.Now),
 		reauthLimit:   newLimiter(5, 15*time.Minute, cfg.Now),
+		publicLimit:   newLimiter(publicRequests, time.Minute, cfg.Now),
+		publicCache:   newPublicCache(cfg.Now),
 		keyLogLimit:   newLimiter(1, time.Minute, cfg.Now),
 		hashSlots:     make(chan struct{}, 4),
 		dummyHash:     dummy,
@@ -137,6 +141,9 @@ func New(cfg Config) (*Server, error) {
 	mux.HandleFunc("GET /api/v1/status-page", s.admin(s.getStatusPage))
 	mux.HandleFunc("PUT /api/v1/status-page", s.admin(s.putStatusPage))
 	mux.HandleFunc("GET /api/v1/public/status", s.publicStatus)
+	mux.HandleFunc("GET /api/v1/public/nodes/{id}/metrics", s.publicHistory)
+	mux.HandleFunc("GET /api/v1/public/nodes/{id}/latency", s.publicLatency)
+	mux.HandleFunc("GET /api/v1/public/nodes/{id}/traffic", s.publicTraffic)
 	mux.HandleFunc("GET /api/v1/live", s.live)
 	mux.HandleFunc("POST /api/v1/enroll", s.enroll)
 	mux.HandleFunc("GET /api/v1/agent", s.agent)

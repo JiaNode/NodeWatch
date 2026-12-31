@@ -1,5 +1,5 @@
 import { type KeyboardEvent, type PointerEvent, useEffect, useRef, useState } from "react";
-import { api, type Node, type TrafficHistory } from "./api";
+import { api, type HistorySource, type Node, type TrafficHistory } from "./api";
 import { bytes } from "./format";
 import { niceMax } from "./LineChart";
 import { Card } from "@/components/ui/card";
@@ -15,14 +15,14 @@ const HEIGHT = 260;
 const M = { top: 8, right: 4, bottom: 22, left: 62 };
 const short = (day: string) => day.slice(5).replace("-", "/").replace(/^0/, "").replace("/0", "/");
 
-export function TrafficPanel({ node, table }: { node: Node; table: boolean }) {
+export function TrafficPanel({ node, table, source = api }: { node: Node; table: boolean; source?: HistorySource }) {
   const [days, setDays] = useState(30);
   const [data, setData] = useState<TrafficHistory | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
     let current = true;
     const load = () =>
-      api.traffic(node.id, days).then(
+      source.traffic(node.id, days).then(
         (d) => {
           if (!current) return;
           setData(d);

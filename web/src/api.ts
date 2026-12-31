@@ -113,25 +113,44 @@ export interface Node {
   traffic_used: number;
 }
 
+/** 公开状态页额外公开的内容。 */
+export interface PublicShow {
+  metrics: boolean;
+  latency: boolean;
+  traffic: boolean;
+  info: boolean;
+  billing: boolean;
+}
+
+export interface PublicNode {
+  /** 只用于公开接口，不是真实的节点 ID；没有可查看的图表时省略。 */
+  id?: string;
+  name: string;
+  group: string;
+  note: string;
+  online: boolean;
+  cpu: number | null;
+  mem: number | null;
+  disk: number | null;
+  rx_rate: number;
+  tx_rate: number;
+  uptime: number;
+  latency?: Pick<Latency, "probe_id" | "name" | "ms" | "loss">[];
+  traffic?: { rx: number; tx: number; used: number; limit: number; mode: NodeMeta["traffic_mode"] };
+  info?: { os: string; cpu_cores: number; region: string; region_source: Node["region_source"]; tags: string[] };
+  billing?: { expires_on: string; price: string; auto_renewal: boolean };
+}
+
 export interface PublicStatus {
   title: string;
-  nodes: {
-    name: string;
-    group: string;
-    note: string;
-    online: boolean;
-    cpu: number | null;
-    mem: number | null;
-    disk: number | null;
-    rx_rate: number;
-    tx_rate: number;
-    uptime: number;
-  }[];
+  show: PublicShow;
+  nodes: PublicNode[];
 }
 
 export interface StatusPageSettings {
   enabled: boolean;
   title: string;
+  show: PublicShow;
 }
 
 export interface ApiKey {
@@ -374,4 +393,13 @@ export const api = {
   createApiKey: async (key: NewApiKey) => (await call<{ key: string }>("POST", "/api-keys", key)).key,
   deleteApiKey: (id: number) => call<void>("DELETE", `/api-keys/${id}`),
   remove: (id: string) => call<void>("DELETE", `/nodes/${id}`),
+};
+
+/** 历史图表的数据来源：后台用登录后的接口，状态页用公开接口。 */
+export type HistorySource = Pick<typeof api, "history" | "latency" | "traffic">;
+
+export const publicSource: HistorySource = {
+  history: (id, from, to) => call<History>("GET", `/public/nodes/${id}/metrics?from=${from}&to=${to}`),
+  latency: (id, from, to) => call<LatencyHistory>("GET", `/public/nodes/${id}/latency?from=${from}&to=${to}`),
+  traffic: (id, days) => call<TrafficHistory>("GET", `/public/nodes/${id}/traffic?days=${days}`),
 };

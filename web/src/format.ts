@@ -77,8 +77,8 @@ export function spanText(secs: number): string {
   return parts.filter(([n]) => n > 0).map(([n, unit]) => `${n} ${unit}`).join(" ") || "0 分钟";
 }
 
-export const systemText = (host: Node["host"]) =>
-  [(host.platform || host.os).replace(/^[a-z]/, (c) => c.toUpperCase()) || "等待首次上报", host.cpu_cores > 0 && `${host.cpu_cores} 核`].filter(Boolean).join(" · ");
+export const systemText = (host: Pick<Node["host"], "platform" | "cpu_cores"> & { os?: string }) =>
+  [(host.platform || host.os || "").replace(/^[a-z]/, (c) => c.toUpperCase()) || "等待首次上报", host.cpu_cores > 0 && `${host.cpu_cores} 核`].filter(Boolean).join(" · ");
 
 export function expiryText(days: number): string {
   return days < 0 ? `已过期 ${-days} 天` : days === 0 ? "今天到期" : `${days} 天后`;
