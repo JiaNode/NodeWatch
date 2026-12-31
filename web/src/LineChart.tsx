@@ -29,6 +29,8 @@ interface Props {
 }
 
 const HEIGHT = 190;
+/** 刻度同时写日期和时间的范围：两到五天只写日期会重复。 */
+const dated = (span: number) => span > 1.5 * 86400 && span < 5 * 86400;
 const M = { top: 8, right: 10, bottom: 22, left: 58 };
 
 export function niceMax(value: number, binary: boolean): number {
@@ -42,7 +44,7 @@ export function niceMax(value: number, binary: boolean): number {
 
 export function timeLabel(ts: number, span: number, full = false): string {
   const options: Intl.DateTimeFormatOptions =
-    full
+    full || dated(span)
       ? { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }
       : span > 1.5 * 86400
         ? { month: "numeric", day: "numeric" }
@@ -109,7 +111,7 @@ export function LineChart(p: Props) {
     p.onHover(Math.min(Math.max((hover ?? times.length) + delta, 0), times.length - 1));
   };
 
-  const ticks = width < 420 ? 3 : 5;
+  const ticks = width < (dated(to - from) ? 520 : 420) ? 3 : 5;
   const hoverTime = hover === null ? undefined : times[hover];
   const text = (v: number | null | undefined) => (v === null || v === undefined ? "—" : p.format(v));
   return (

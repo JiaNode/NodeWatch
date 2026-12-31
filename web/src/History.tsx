@@ -20,20 +20,40 @@ const rate = (v: number) => `${bytes(v)}/s`;
 const load = (v: number) => v.toFixed(v < 10 ? 2 : 1);
 const ratio = (used: number | null, total: number | null) => (used === null || !total ? null : (used / total) * 100);
 
-/** 按时间范围加载数据，每分钟刷新；切换范围后忽略旧请求的结果。 */
-export function useRange<T>(range: number, fetcher: (from: number, to: number) => Promise<T>, id: string) {
-  const [data, setData] = useState<T | null>(null);
+/**
+ * 按时间范围加载数据，每分钟刷新；切换范围后忽略旧请求的结果。
+ * 范围开头没有数据时（例如节点刚添加不久），从第一条数据开始，图表不留大片空白；中间和末尾的空缺保留。
+ */
+export function useRange<T extends { from: number; to: number; step: number }>(
+  range: number,
+  fetcher: (from: number, to: number) => Promise<T>,
+  firstPoint: (data: T) => number | undefined,
+  id: string,
+) {
+  const [result, setResult] = useState<{ data: T; range: number; since: number | null } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   useEffect(() => {
     let current = true;
+    let since: number | null = null; // 第一条数据的时间；开头没有空白时为 null
     const load = async () => {
       setLoading(true);
       const now = Math.floor(Date.now() / 1000);
       try {
-        const next = await fetcher(now - range, now);
+        let next = await fetcher(Math.max(now - range, since ?? 0), now);
+        const first = firstPoint(next);
+        if (since === null && first !== undefined && first - (now - range) > next.step * 2) {
+          since = first;
+          // 实际时段更短，重新读取可以得到更细的数据
+          if (next.step > 60) next = await fetcher(first, now);
+        }
         if (!current) return;
-        setData(next);
+        if (since !== null && since <= now - range) since = null;
+        if (since !== null) {
+          since = Math.max(since, firstPoint(next) ?? 0);
+          next = { ...next, from: Math.min(since, next.to - 600) };
+        }
+        setResult({ data: next, range, since });
         setError("");
       } catch (e) {
         if (current) setError(errorMessage(e));
@@ -48,13 +68,18 @@ export function useRange<T>(range: number, fetcher: (from: number, to: number) =
     };
     // fetcher 只依赖 id，不需要作为依赖项
   }, [id, range]);
-  return { data, loading, error };
+  // stale：正在切换范围，显示的还是上一个范围
+  return { data: result?.data ?? null, since: result?.since ?? null, stale: loading && result !== null && result.range !== range, loading, error };
+}
+
+export function SinceNote({ since }: { since: number | null }) {
+  return since === null ? null : <p className="text-sm text-muted-foreground">从 {timeLabel(since, 0, true)} 开始有数据，更早的空白时段已省略。</p>;
 }
 
 export const stepLabel = (step: number) => (step < 3600 ? `${step / 60} 分钟` : `${step / 3600} 小时`);
 
 export function Performance({ node, range, table }: { node: Node; range: number; table: boolean }) {
-  const { data, loading, error } = useRange<History>(range, (from, to) => api.history(node.id, from, to), node.id);
+  const { data, since, loading, error } = useRange<History>(range, (from, to) => api.history(node.id, from, to), (d) => d.points[0]?.ts, node.id);
   const [hover, setHover] = useState<number | null>(null);
   const points = data?.points ?? [];
   const mem = points.map((p) => ratio(p.mem_used, p.mem_total));
@@ -76,6 +101,7 @@ export function Performance({ node, range, table }: { node: Node; range: number;
   return (
     <>
       <ErrorText>{error}</ErrorText>
+      <SinceNote since={since} />
       {table ? (
         <DataTable
           head={["时间", "CPU", "内存", "磁盘", "负载", "下行", "上行"]}

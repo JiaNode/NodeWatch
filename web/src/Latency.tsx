@@ -11,7 +11,7 @@ import { ChartGrid, ChartSkeleton } from "./ChartCard";
 import { Empty, ErrorText } from "./common";
 import { DataTable } from "./DataTable";
 import { latencyText, milliseconds, spanText } from "./format";
-import { stepLabel, useRange } from "./History";
+import { SinceNote, stepLabel, useRange } from "./History";
 import { LatencyChart, type Line, Swatch } from "./LatencyChart";
 import { LineChart, linePath, timeLabel } from "./LineChart";
 import { TimeBrush } from "./TimeBrush";
@@ -96,7 +96,15 @@ function useDetail(id: string, data: LatencyHistory | null, first: number, from:
 }
 
 export function LatencyPanel({ node, range, table, mode }: { node: Node; range: number; table: boolean; mode: LatencyMode }) {
-  const { data, loading, error } = useRange<LatencyHistory>(range, (from, to) => api.latency(node.id, from, to), node.id);
+  const { data, since, stale, error } = useRange<LatencyHistory>(
+    range,
+    (from, to) => api.latency(node.id, from, to),
+    (d) => {
+      const starts = d.probes.flatMap((p) => p.points.slice(0, 1).map((v) => v.ts));
+      return starts.length ? Math.min(...starts) : undefined;
+    },
+    node.id,
+  );
   // end 为 Infinity 表示一直跟到最新
   const [picked, setPicked] = useState<{ start: number; end: number } | null>(null);
   const [hidden, setHidden] = useState(loadHidden);
@@ -170,12 +178,11 @@ export function LatencyPanel({ node, range, table, mode }: { node: Node; range: 
     />
   );
   const times = [...new Set(lines.flatMap((l) => l.times))].sort((a, b) => b - a);
-  // 只在切换总范围时变淡，每分钟的刷新不闪烁
-  const stale = loading && Math.abs(data.to - data.from - range) > range * 0.1 + data.step;
   const merged = !table && mode === "merged";
   return (
     <>
       <ErrorText>{error}</ErrorText>
+      <SinceNote since={since} />
       {!merged && <Card className="p-5">{brush("px-3")}</Card>}
       {table ? (
         <DataTable

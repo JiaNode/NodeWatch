@@ -146,7 +146,7 @@ sudo runuser -u nodewatch-server -- /usr/local/bin/nodewatch-server disable-2fa 
 
 ## 历史图表
 
-点节点进入详情页查看，支持最近 1 小时到 90 天。
+点节点进入详情页查看，支持最近 1 小时到 90 天。所选范围开头没有数据时，图表从第一条数据开始显示。
 
 | 精度 | 保留时间 |
 |---|---|
