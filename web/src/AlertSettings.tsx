@@ -7,7 +7,7 @@ import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { type AlertEvent, type AlertRule, type Alerts, type AlertsUpdate, api, type Channel, type EmailSettings, type RuleKind } from "./api";
 import { ErrorText, errorMessage } from "./common";
-import { Actions, Field, Toggle, useSubmit } from "./form";
+import { Actions, Field, SecretInput, Toggle, useSubmit } from "./form";
 import { dateTime, duration } from "./format";
 import { Section, SettingsPage } from "./SettingsPage";
 
@@ -66,8 +66,10 @@ function SettingsForm({ data, saved, onEdit, onSaved }: { data: Alerts; saved: b
   const [bark, setBark] = useState(data.bark.enabled);
   const [email, setEmail] = useState(data.email.enabled);
   const [totp, setTotp] = useState(false);
+  const [user, setUser] = useState("");
   useEffect(() => {
     api.totp().then((s) => setTotp(s.enabled), () => {});
+    api.session().then((s) => setUser(s.username), () => {});
   }, []);
   const { busy, error, submit } = useSubmit(async (form) => {
     const text = (name: string) => String(form.get(name) ?? "").trim();
@@ -141,7 +143,7 @@ function SettingsForm({ data, saved, onEdit, onSaved }: { data: Alerts; saved: b
           {telegram && (
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Bot Token">
-                <Input name="token" type="password" autoComplete="off" required={!data.telegram.has_token} placeholder={data.telegram.has_token ? "已设置，留空则不修改" : "从 @BotFather 获取"} />
+                <SecretInput name="token" saved={data.telegram.has_token} required={!data.telegram.has_token} placeholder="从 @BotFather 获取" />
               </Field>
               <Field label="Chat ID">
                 <Input name="chat_id" defaultValue={data.telegram.chat_id} autoComplete="off" required placeholder="例如 123456789 或 @频道名" />
@@ -155,7 +157,7 @@ function SettingsForm({ data, saved, onEdit, onSaved }: { data: Alerts; saved: b
           {bark && (
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="设备 Key" hint="也可以粘贴 Bark App 里复制的整个链接">
-                <Input name="bark_key" type="password" autoComplete="off" required={!data.bark.has_key} placeholder={data.bark.has_key ? "已设置，留空则不修改" : ""} />
+                <SecretInput name="bark_key" saved={data.bark.has_key} required={!data.bark.has_key} />
               </Field>
               <Field label="服务器" hint="自己搭建了 Bark 服务器时才需要改">
                 <Input name="bark_server" type="url" defaultValue={data.bark.server} autoComplete="off" required />
@@ -177,7 +179,7 @@ function SettingsForm({ data, saved, onEdit, onSaved }: { data: Alerts; saved: b
                 <Input name="url" type="url" autoComplete="off" required={!data.webhook.url_hint} placeholder={data.webhook.url_hint || "https://example.com/hook"} />
               </Field>
               <Field label="签名密钥（可选）" hint="用于验证通知确实来自本面板">
-                <Input name="secret" type="password" autoComplete="off" placeholder={data.webhook.has_secret ? "已设置，留空则不修改" : ""} />
+                <SecretInput name="secret" saved={data.webhook.has_secret} />
               </Field>
               {data.webhook.has_secret && (
                 <Label className="font-normal">
@@ -192,6 +194,8 @@ function SettingsForm({ data, saved, onEdit, onSaved }: { data: Alerts; saved: b
       </Section>
 
       <Section title="确认身份" description="改动通知渠道需要重新验证密码，防止会话被盗后被用来转移告警。">
+        {/* 给浏览器一个明确的用户名，避免它把用户名填进上面的设置 */}
+        <input type="text" name="username" autoComplete="username" value={user} readOnly hidden />
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="当前密码">
             <Input name="password" type="password" autoComplete="current-password" required />
@@ -265,7 +269,7 @@ function EmailFields({ data }: { data: Alerts["email"] }) {
         <Input name="smtp_username" defaultValue={data.username} autoComplete="off" placeholder="例如 name@qq.com" />
       </Field>
       <Field label="密码或授权码" hint="QQ、163、Gmail 等要填授权码或应用专用密码，不是登录密码">
-        <Input name="smtp_password" type="password" autoComplete="new-password" placeholder={data.has_password ? "已设置，留空则不修改" : ""} />
+        <SecretInput name="smtp_password" saved={data.has_password} />
       </Field>
       <Field label="收件人" hint="最多 10 个，用逗号分隔">
         <Input name="smtp_to" defaultValue={data.to.join(", ")} autoComplete="off" required placeholder="name@example.com" />
