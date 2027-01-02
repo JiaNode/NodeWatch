@@ -175,6 +175,7 @@ export interface NewApiKey {
 export interface Session {
   username: string;
   csrf_token: string;
+  version: string;
 }
 
 export interface EnrollCode {

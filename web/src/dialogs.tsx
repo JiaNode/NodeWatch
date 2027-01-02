@@ -1,4 +1,4 @@
-import { type FormEvent, useRef, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,8 +9,78 @@ import { api, type EnrollCode, type Node, type NodeMeta } from "./api";
 import { Actions, Command, Confirm, Field, Modal, Toggle, useSubmit } from "./form";
 import { dateTime } from "./format";
 
+const RELEASE = "https://github.com/JiaNode/NodeWatch/releases/latest";
+
+/** 在线安装脚本的命令；mirror 是可选的 GitHub 下载代理。 */
+function installCommand(args: string, mirror: string) {
+  const prefix = mirror && `${mirror}/`;
+  return `curl -fsSL ${prefix}${RELEASE}/download/install.sh | sudo sh -s -- ${args}${mirror && ` --mirror ${mirror}`}`;
+}
+
+// 内容会拼进命令，只接受简单的网址
+const MIRROR = /^https:\/\/[A-Za-z0-9.-]+(:\d+)?(\/[A-Za-z0-9._-]+)*\/?$/;
+
+/** 国内服务器下载 GitHub 较慢时使用；正确时才回传。 */
+function MirrorField({ onChange }: { onChange: (mirror: string) => void }) {
+  const [bad, setBad] = useState(false);
+  return (
+    <details>
+      <summary className="cursor-pointer text-muted-foreground">服务器下载 GitHub 很慢？</summary>
+      <div className="mt-2">
+        <Field label="下载代理" hint={bad ? "请填写 https:// 开头的网址" : "安装脚本也会经由它下载，只填你信任的代理"}>
+          <Input
+            type="url"
+            autoComplete="off"
+            placeholder="https://代理地址"
+            aria-invalid={bad}
+            onChange={(e) => {
+              const v = e.target.value.trim();
+              const ok = MIRROR.test(v);
+              setBad(v !== "" && !ok);
+              onChange(ok ? v.replace(/\/$/, "") : "");
+            }}
+          />
+        </Field>
+      </div>
+    </details>
+  );
+}
+
+/** 面板和节点的升级命令。 */
+export function Upgrade({ nodes, onClose }: { nodes: Node[]; onClose: () => void }) {
+  const [version, setVersion] = useState("");
+  const [mirror, setMirror] = useState("");
+  useEffect(() => {
+    api.session().then((s) => setVersion(s.version), () => {});
+  }, []);
+  const agents = [...new Set(nodes.map((n) => n.host.agent_version).filter(Boolean))].sort();
+  return (
+    <Modal title="升级" description="用 systemd 安装的面板和节点可以这样升级，数据和配置会保留。新版本启动失败时会自动换回原版本。" className="sm:max-w-xl" onClose={onClose}>
+      <div className="grid gap-4 text-sm *:min-w-0">
+        <div className="grid gap-2">
+          <p>面板{version && <span className="text-muted-foreground">（当前版本 {version}）</span>}</p>
+          <Command text={installCommand("server", mirror)} />
+        </div>
+        <div className="grid gap-2">
+          <p>节点{agents.length > 0 && <span className="text-muted-foreground">（现有版本 {agents.join("、")}）</span>}，在每台服务器上运行</p>
+          <Command text={installCommand("agent", mirror)} />
+        </div>
+        <MirrorField onChange={setMirror} />
+        <p className="text-muted-foreground">
+          升级面板前建议先备份数据目录。更新内容见{" "}
+          <a href={RELEASE} target="_blank" rel="noreferrer" className="underline underline-offset-4">GitHub 发布页</a>。
+        </p>
+      </div>
+      <Actions>
+        <Button onClick={onClose}>完成</Button>
+      </Actions>
+    </Modal>
+  );
+}
+
 export function AddNode({ nodes, onClose }: { nodes: Node[]; onClose: () => void }) {
   const [code, setCode] = useState<EnrollCode | null>(null);
+  const [mirror, setMirror] = useState("");
   const [known, setKnown] = useState<Set<string>>(new Set());
   const { busy, error, submit } = useSubmit(async (form) => {
     const created = await api.createEnrollCode(String(form.get("name")));
@@ -28,7 +98,7 @@ export function AddNode({ nodes, onClose }: { nodes: Node[]; onClose: () => void
           {error}
           <Actions>
             <Button type="button" variant="outline" onClick={onClose}>取消</Button>
-            <Button disabled={busy}>生成注册命令</Button>
+            <Button disabled={busy}>生成安装命令</Button>
           </Actions>
         </form>
       </Modal>
@@ -41,21 +111,26 @@ export function AddNode({ nodes, onClose }: { nodes: Node[]; onClose: () => void
   return (
     <Modal title="在目标服务器上运行" description={`注册码只能使用一次，${dateTime(code.expires_at)} 前有效。`} className="sm:max-w-xl" onClose={onClose}>
       <div className="grid gap-4 text-sm *:min-w-0">
-        <div className="grid gap-2">
-          <p>1. 注册本机</p>
-          <Command text={enroll} />
-        </div>
-        <div className="grid gap-2">
-          <p>2. 开始上报</p>
-          <Command text="./nodewatch-agent run" />
-        </div>
-        <details>
-          <summary className="cursor-pointer text-muted-foreground">已用 systemd 安装脚本安装 agent？改用这两条命令</summary>
-          <div className="mt-2 grid gap-2">
-            <Command text={`sudo runuser -u nodewatch-agent -- /usr/local/bin/${enroll.slice(2)} -config /var/lib/nodewatch-agent/agent.json`} />
-            <Command text="sudo systemctl enable --now nodewatch-agent" />
-          </div>
-        </details>
+        <Tabs defaultValue="linux">
+          <TabsList>
+            <TabsTrigger value="linux">Linux 一键安装</TabsTrigger>
+            <TabsTrigger value="manual">手动运行</TabsTrigger>
+          </TabsList>
+          <TabsContent value="linux" className="grid gap-3 pt-2 *:min-w-0">
+            <Command text={installCommand(`agent --server ${code.server} --code ${code.code}${insecure ? " --allow-http" : ""}`, mirror)} />
+            <p className="text-muted-foreground">会安装为 systemd 服务并开机启动，以单独的非 root 用户运行。没有 sudo 时，用 root 登录并去掉命令里的 sudo。</p>
+            <MirrorField onChange={setMirror} />
+          </TabsContent>
+          <TabsContent value="manual" className="grid gap-3 pt-2 *:min-w-0">
+            <p>
+              适合 Windows、macOS 和没有 systemd 的系统。先从{" "}
+              <a href={RELEASE} target="_blank" rel="noreferrer" className="underline underline-offset-4">GitHub 发布页</a>{" "}
+              下载对应的程序并解压，再依次运行：
+            </p>
+            <Command text={enroll} />
+            <Command text="./nodewatch-agent run" />
+          </TabsContent>
+        </Tabs>
         <p role="status" className={joined ? "font-medium text-success" : "text-muted-foreground"}>
           {joined ? `“${joined.name}”已注册${joined.online ? "并上线" : "，等待 agent 连接"}。` : "等待节点注册…"}
         </p>

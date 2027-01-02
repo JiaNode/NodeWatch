@@ -23,6 +23,7 @@ import (
 	"nodewatch/internal/protocol"
 	"nodewatch/internal/server"
 	"nodewatch/internal/store"
+	"nodewatch/internal/version"
 	"nodewatch/web"
 )
 
@@ -31,6 +32,7 @@ const usage = `用法：
   nodewatch-server disable-2fa [-data DIR] [-username admin]    丢失验证器和恢复码时关闭两步验证
   nodewatch-server update-geoip [-data DIR]     下载 IP 库，用于识别节点地区
   nodewatch-server run [-data DIR] [-listen ADDR] [-public-url URL]
+  nodewatch-server version                      显示版本
 
 用 “nodewatch-server <命令> -h” 查看全部参数。`
 
@@ -49,6 +51,8 @@ func main() {
 		err = updateGeoIP(os.Args[2:])
 	case "disable-2fa":
 		err = disable2FA(os.Args[2:])
+	case "version":
+		fmt.Println(version.Version)
 	default:
 		err = errors.New(usage)
 	}
@@ -110,7 +114,7 @@ func run(args []string) error {
 	defer stop()
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
-	slog.Info("面板已启动", "listen", *listen, "url", origin)
+	slog.Info("面板已启动", "version", version.Version, "listen", *listen, "url", origin)
 
 	select {
 	case err = <-errc:

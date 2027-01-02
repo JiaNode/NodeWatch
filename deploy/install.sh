@@ -31,7 +31,7 @@ fi
 systemctl daemon-reload
 systemctl try-restart "$name" # 升级时重启；首次安装时不做任何事
 
-echo "已安装 $name。"
+echo "已安装 ${name}。"
 if [ "$role" = server ] && [ ! -e /var/lib/$name/nodewatch.db ]; then
 	cat <<EOF
 接下来：

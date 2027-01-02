@@ -23,6 +23,7 @@ import (
 	"nodewatch/internal/geoip"
 	"nodewatch/internal/protocol"
 	"nodewatch/internal/store"
+	"nodewatch/internal/version"
 )
 
 const (
@@ -263,6 +264,7 @@ func (s *Server) admin(next adminHandler) http.HandlerFunc {
 type sessionView struct {
 	Username  string `json:"username"`
 	CSRFToken string `json:"csrf_token"`
+	Version   string `json:"version"` // 面板版本，只告诉已登录的用户
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
@@ -309,7 +311,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	s.loginLimit.reset(ip)
 	s.setCookie(w, token, int(sessionTTL.Seconds()))
 	s.security(r, store.LogInfo, user.Username, "登录成功")
-	writeJSON(w, http.StatusOK, sessionView{user.Username, csrfToken(token)})
+	writeJSON(w, http.StatusOK, sessionView{user.Username, csrfToken(token), version.Version})
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request, token, user string) {
@@ -323,7 +325,7 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request, token, user stri
 }
 
 func (s *Server) session(w http.ResponseWriter, _ *http.Request, token, user string) {
-	writeJSON(w, http.StatusOK, sessionView{user, csrfToken(token)})
+	writeJSON(w, http.StatusOK, sessionView{user, csrfToken(token), version.Version})
 }
 
 // ---- 节点管理 ----

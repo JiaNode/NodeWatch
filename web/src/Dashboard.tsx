@@ -1,4 +1,4 @@
-import { ActivityIcon, AppWindowIcon, BellIcon, ChevronsUpDownIcon, GlobeIcon, KeyRoundIcon, LogOutIcon, PlusIcon, ScrollTextIcon, SearchIcon, ServerIcon, ShieldIcon } from "lucide-react";
+import { ActivityIcon, AppWindowIcon, BellIcon, ChevronsUpDownIcon, CircleArrowUpIcon, GlobeIcon, KeyRoundIcon, LogOutIcon, PlusIcon, ScrollTextIcon, SearchIcon, ServerIcon, ShieldIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -25,7 +25,7 @@ import { AlertSettings } from "./AlertSettings";
 import { ApiKeys } from "./ApiKeys";
 import { ApiError, api, type Node } from "./api";
 import { errorMessage, Logo, ThemeMenu } from "./common";
-import { AddNode, DeleteNode, EditNode } from "./dialogs";
+import { AddNode, DeleteNode, EditNode, Upgrade } from "./dialogs";
 import { Logs } from "./Logs";
 import { NodeDetail } from "./NodeDetail";
 import { Nodes } from "./Nodes";
@@ -58,7 +58,7 @@ const NAV: { label: string; items: { page: Page; title: string; icon: typeof Ser
 ];
 
 export type NodeAction = (kind: "edit" | "delete", node: Node) => void;
-type Open = { kind: "add" } | { kind: "edit" | "delete"; node: Node } | null;
+type Open = { kind: "add" | "upgrade" } | { kind: "edit" | "delete"; node: Node } | null;
 
 export function Dashboard({ username, onSignedOut }: { username: string; onSignedOut: () => void }) {
   const { nodes, connected } = useLive(onSignedOut);
@@ -121,7 +121,7 @@ export function Dashboard({ username, onSignedOut }: { username: string; onSigne
   return (
     // 桌面端侧栏固定展开，手机上变成抽屉
     <SidebarProvider open onOpenChange={() => {}}>
-      <Nav page={route.page} nodes={nodes} username={username} onLogout={logout} />
+      <Nav page={route.page} nodes={nodes} username={username} onUpgrade={() => setOpen({ kind: "upgrade" })} onLogout={logout} />
       <SidebarInset className="min-w-0">
         <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-2 border-b bg-background px-4 md:px-6">
           <SidebarTrigger className="-ml-1.5 md:hidden" />
@@ -164,6 +164,7 @@ export function Dashboard({ username, onSignedOut }: { username: string; onSigne
           {content}
         </div>
       </SidebarInset>
+      {open?.kind === "upgrade" && <Upgrade nodes={list} onClose={close} />}
       {open?.kind === "add" && <AddNode nodes={list} onClose={close} />}
       {open?.kind === "edit" && (
         <EditNode node={open.node} groups={[...new Set(list.map((n) => n.meta.group).filter(Boolean))]} onClose={close} />
@@ -173,7 +174,7 @@ export function Dashboard({ username, onSignedOut }: { username: string; onSigne
   );
 }
 
-function Nav({ page, nodes, username, onLogout }: { page: Page; nodes: Node[] | null; username: string; onLogout: () => void }) {
+function Nav({ page, nodes, username, onUpgrade, onLogout }: { page: Page; nodes: Node[] | null; username: string; onUpgrade: () => void; onLogout: () => void }) {
   const { setOpenMobile } = useSidebar();
   return (
     <Sidebar>
@@ -218,6 +219,10 @@ function Nav({ page, nodes, username, onLogout }: { page: Page; nodes: Node[] | 
                 </SidebarMenuButton>
               </DropdownMenuTrigger>
               <DropdownMenuContent side="top" align="start" className="w-52">
+                <DropdownMenuItem onSelect={onUpgrade}>
+                  <CircleArrowUpIcon />
+                  升级
+                </DropdownMenuItem>
                 <DropdownMenuItem onSelect={onLogout}>
                   <LogOutIcon />
                   退出登录

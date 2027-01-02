@@ -12,7 +12,7 @@ internal/store         SQLite 存储
 internal/agent         指标采集与延迟检测
 internal/protocol      agent 与面板之间的消息
 web/                   React 前端
-deploy/                systemd 配置和安装脚本
+deploy/                systemd 配置、安装和打包脚本
 ```
 
 ## 构建
@@ -21,7 +21,7 @@ deploy/                systemd 配置和安装脚本
 
 ```bash
 make build     # 前端 + 服务端 + 本机 agent，输出到 bin/
-make release   # 交叉编译 Linux 服务端，以及 Linux / Windows agent
+make release TAG=v0.5.0   # 打包各架构的发布文件到 dist/
 make test      # go vet + go test -race
 ```
 
@@ -55,6 +55,7 @@ make test      # go vet + go test -race
 | `run` | 启动面板，参数见下表 |
 | `disable-2fa [-data DIR] [-username admin]` | 关闭两步验证 |
 | `update-geoip [-data DIR]` | 下载 IP 库 |
+| `version` | 显示版本 |
 
 | `run` 的参数 | 默认值 | 说明 |
 |---|---|---|
@@ -73,17 +74,57 @@ make test      # go vet + go test -race
 |---|---|
 | `enroll` | `-server URL`、`-code CODE`、`-config FILE`、`-allow-http` |
 | `run` | `-config FILE`、`-gpu`、`-no-probe`、`-allow-private-probe` |
+| `version` | 显示版本 |
 
 `-config` 是凭证文件，默认在用户配置目录下的 `nodewatch/agent.json`。
 
 ## 部署（Linux + systemd）
 
-先运行 `make release`，再把 `deploy/` 目录和对应架构的二进制文件传到服务器。两个服务都以各自的非 root 用户运行，无任何 Linux capability。
+### 一键安装
+
+程序从 [GitHub Releases](https://github.com/JiaNode/NodeWatch/releases/latest) 下载，服务器上不需要 Go 和 Node。
+
+**面板**（会提示设置管理员 `admin` 的密码）：
+
+```bash
+curl -fsSL https://github.com/JiaNode/NodeWatch/releases/latest/download/install.sh | sudo sh -s -- server --public-url https://status.example.com
+```
+
+地址为 HTTPS 时会自动开启 `-trust-proxy`，还需要自行配置反向代理，见下面的 [HTTPS](#https)。没有域名、只能用 HTTP 时，写成 `--public-url http://服务器IP:8090 --allow-http`，此时面板直接对外监听，密码和数据可能被窃听。
+
+**节点**：在面板点“添加节点”，复制生成的命令到目标服务器运行。
+
+**升级**：在左下角账户菜单的“升级”里复制命令，或者：
+
+```bash
+curl -fsSL https://github.com/JiaNode/NodeWatch/releases/latest/download/install.sh | sudo sh -s -- server
+```
+
+```bash
+curl -fsSL https://github.com/JiaNode/NodeWatch/releases/latest/download/install.sh | sudo sh -s -- agent
+```
+
+- 数据和配置会保留。升级面板前建议先备份 `/var/lib/nodewatch-server`。
+- 新版本没有正常启动时，会换回原来的程序并显示日志。数据库不会回退。
+- 安装脚本里写有每个程序的 SHA-256 校验值，不一致时停止，不改动系统。
+- 安装其他版本：把地址中的 `latest/download` 换成 `download/v0.5.0`。
+- GitHub 下载慢时，可加 `--mirror https://代理地址` 让程序经由下载代理下载。如果安装脚本本身也从代理下载，代理就能改动脚本，请只用可信的代理。
+- 节点要用新的注册码重新注册时，加 `--re-enroll`。
+
+| 系统 | 面板 | agent |
+|---|---|---|
+| Linux（systemd） | amd64、arm64 | amd64、arm64、armv7、386 |
+| Windows | — | amd64，手动运行 |
+| macOS | — | amd64、arm64，手动运行 |
+
+### 手动安装
+
+从发布页下载压缩包并解压，里面有程序、`install.sh` 和 systemd 配置；也可以自己编译，再把 `deploy/` 目录和二进制文件传到服务器。下面以后者为例；用压缩包时，把命令中的 `./deploy/install.sh` 换成 `./install.sh`。两个服务都以各自的非 root 用户运行，无任何 Linux capability。
 
 **面板：**
 
 ```bash
-sudo ./deploy/install.sh server ./nodewatch-server-linux-amd64
+sudo ./deploy/install.sh server ./nodewatch-server
 sudo nano /etc/nodewatch/server.env
 sudo runuser -u nodewatch-server -- /usr/local/bin/nodewatch-server set-password -data /var/lib/nodewatch-server
 sudo systemctl enable --now nodewatch-server
@@ -92,12 +133,12 @@ sudo systemctl enable --now nodewatch-server
 **每台被监控的服务器：**（注册码从面板“添加节点”获取）
 
 ```bash
-sudo ./deploy/install.sh agent ./nodewatch-agent-linux-amd64
+sudo ./deploy/install.sh agent ./nodewatch-agent
 sudo runuser -u nodewatch-agent -- /usr/local/bin/nodewatch-agent enroll -server https://status.example.com -code 注册码 -config /var/lib/nodewatch-agent/agent.json
 sudo systemctl enable --now nodewatch-agent
 ```
 
-升级时用新的二进制文件重新运行 `install.sh`，数据和配置会保留。查看日志：`journalctl -u nodewatch-server -f`。
+升级时用新的程序重新运行 `install.sh`，数据和配置会保留。查看日志：`journalctl -u nodewatch-server -f`。
 
 ### HTTPS
 
@@ -484,6 +525,14 @@ API Key 不能管理账号、两步验证、通知、延迟监测目标、状态
 | `meta.cycle_days` | 计费周期天数，0 表示未设置 |
 
 用 `PATCH /api/v1/nodes/{id}` 修改时，`meta` 会整体替换，没有传的字段会被清空。应先读取现有的 `meta`，改好后完整传回。
+
+## 发布新版本
+
+推送 `v1.2.3` 形式的标签后，GitHub Actions（`.github/workflows/release.yml`）会运行测试、打包各架构程序，并在 Ubuntu 的 amd64 和 arm64 机器上实际安装和升级一遍，全部通过后才发布：
+
+```bash
+git tag v0.5.0 && git push origin v0.5.0
+```
 
 ## 前端开发
 

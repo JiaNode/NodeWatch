@@ -1,6 +1,7 @@
 .PHONY: build web test release
 
-GOBUILD = CGO_ENABLED=0 go build -trimpath -ldflags="-s -w"
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null | sed s/^v//)
+GOBUILD = CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X nodewatch/internal/version.Version=$(VERSION)"
 
 build: web
 	$(GOBUILD) -o bin/ ./cmd/...
@@ -12,10 +13,6 @@ test:
 	go vet ./...
 	go test -race ./...
 
-# 交叉编译 Linux 服务端和常见平台的 agent
+# 打包各架构的发布文件到 dist/，例如 make release TAG=v0.5.0
 release: web
-	GOOS=linux GOARCH=amd64 $(GOBUILD) -o bin/nodewatch-server-linux-amd64 ./cmd/nodewatch-server
-	GOOS=linux GOARCH=arm64 $(GOBUILD) -o bin/nodewatch-server-linux-arm64 ./cmd/nodewatch-server
-	GOOS=linux GOARCH=amd64 $(GOBUILD) -o bin/nodewatch-agent-linux-amd64 ./cmd/nodewatch-agent
-	GOOS=linux GOARCH=arm64 $(GOBUILD) -o bin/nodewatch-agent-linux-arm64 ./cmd/nodewatch-agent
-	GOOS=windows GOARCH=amd64 $(GOBUILD) -o bin/nodewatch-agent-windows-amd64.exe ./cmd/nodewatch-agent
+	deploy/release.sh $(TAG)

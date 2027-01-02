@@ -16,9 +16,8 @@ import (
 	"github.com/shirou/gopsutil/v4/net"
 
 	"nodewatch/internal/protocol"
+	"nodewatch/internal/version"
 )
-
-const Version = "0.4.0"
 
 type collector struct {
 	warned map[string]bool
@@ -43,7 +42,7 @@ func (c *collector) check(item string, err error) bool {
 }
 
 func hostInfo() protocol.HostInfo {
-	h := protocol.HostInfo{OS: runtime.GOOS, Arch: runtime.GOARCH, CPUCores: runtime.NumCPU(), AgentVersion: Version}
+	h := protocol.HostInfo{OS: runtime.GOOS, Arch: runtime.GOARCH, CPUCores: runtime.NumCPU(), AgentVersion: version.Version}
 	h.Hostname, _ = os.Hostname()
 	if platform, _, version, err := host.PlatformInformation(); err == nil {
 		h.Platform = strings.TrimSpace(platform + " " + version)

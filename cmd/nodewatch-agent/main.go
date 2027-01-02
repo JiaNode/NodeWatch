@@ -12,11 +12,13 @@ import (
 
 	"nodewatch/internal/agent"
 	"nodewatch/internal/protocol"
+	"nodewatch/internal/version"
 )
 
 const usage = `用法：
   nodewatch-agent enroll -server URL -code CODE [-config FILE]   注册本机（只需一次）
-  nodewatch-agent run [-config FILE] [-no-probe] [-gpu]          开始上报`
+  nodewatch-agent run [-config FILE] [-no-probe] [-gpu]          开始上报
+  nodewatch-agent version                                       显示版本`
 
 func main() {
 	if len(os.Args) < 2 {
@@ -31,6 +33,8 @@ func main() {
 		err = enroll(ctx, os.Args[2:])
 	case "run":
 		err = run(ctx, os.Args[2:])
+	case "version":
+		fmt.Println(version.Version)
 	default:
 		err = errors.New(usage)
 	}
