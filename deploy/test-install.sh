@@ -10,8 +10,16 @@ work=$(mktemp -d)
 base=http://localhost:8090
 real_curl=$(command -v curl)
 
-pass() { echo "通过：$*"; }
-bad() { echo "失败：$*" >&2; cat "$work/out" >&2; exit 1; }
+pass() { last=$*; echo "通过：$*"; }
+bad() {
+	cat "$work/out" >&2
+	# 显示在 GitHub 的运行页面上，不登录也能看到
+	echo "::error::$* | $(tail -n 8 "$work/out" | tr '\n' ' ')"
+	failed=1
+	exit 1
+}
+failed=
+trap '[ $? = 0 ] || [ -n "$failed" ] || echo "::error::测试意外中断，最后通过的是：${last:-无}"' EXIT
 
 # 用本地文件代替 GitHub 下载，其余照常
 mkdir "$work/bin"
@@ -30,6 +38,13 @@ run() { # 像用户那样用管道执行，不提供终端
 ok() { run "$dist" "$@" || bad "$*"; }
 refuse() { if run "$dist" "$@"; then bad "应当拒绝：$*"; fi; grep -q '^错误：' "$work/out" || bad "没有说明原因：$*"; pass "拒绝 $*"; }
 api() { "$real_curl" -fsS -b "$work/jar" -c "$work/jar" -H "Origin: $base" -H 'Content-Type: application/json' -H "X-CSRF-Token: ${csrf:-}" "$@"; }
+online() { # 最多等 20 秒
+	for _ in 1 2 3 4 5 6 7 8 9 10; do
+		if api $base/api/v1/nodes | grep -q '"online":true'; then return 0; fi
+		sleep 2
+	done
+	return 1
+}
 field() { sed -n "s/.*\"$1\":\"\\([^\"]*\\)\".*/\\1/p"; }
 
 refuse agent
@@ -43,7 +58,7 @@ refuse server --mirror http://mirror.example.com --public-url $base
 
 # 面板
 ok server --public-url $base
-grep -qx "NODEWATCH_PUBLIC_URL=$base" $R/etc/nodewatch/server.env || bad "没有写入面板地址"
+sudo grep -qx "NODEWATCH_PUBLIC_URL=$base" $R/etc/nodewatch/server.env || bad "没有写入面板地址"
 password=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
 echo "$password" | sudo runuser -u nodewatch-server -- $R/usr/local/bin/nodewatch-server set-password -data $R/var/lib/nodewatch-server >/dev/null
 sudo systemctl enable --now nodewatch-server
@@ -55,8 +70,7 @@ pass "安装面板"
 # 节点
 code=$(api -d '{"name":"ci"}' $base/api/v1/enroll-codes | field code)
 ok agent --server $base --code "$code"
-sleep 2
-api $base/api/v1/nodes | grep -q '"online":true' || bad "节点没有上线"
+online || bad "节点没有上线"
 sudo cat $R/var/lib/nodewatch-agent/agent.json >"$work/cred"
 pass "安装节点并上线"
 refuse agent --server $base --code "$code"
@@ -67,13 +81,13 @@ sudo systemctl is-active --quiet nodewatch-agent || bad "重新注册失败后�
 pass "重新注册失败时保留原凭证"
 
 # 升级
-env_before=$(cat $R/etc/nodewatch/server.env)
+env_before=$(sudo cat $R/etc/nodewatch/server.env)
 for role in server agent; do
 	ok $role
 	grep -q "服务正在运行" "$work/out" || bad "升级 $role"
 	pass "升级 $role"
 done
-[ "$env_before" = "$(cat $R/etc/nodewatch/server.env)" ] || bad "升级改动了配置"
+[ "$env_before" = "$(sudo cat $R/etc/nodewatch/server.env)" ] || bad "升级改动了配置"
 
 # 下载内容被篡改
 cp -R "$dist" "$work/tampered"
@@ -101,5 +115,5 @@ for role in server agent; do
 	pass "$role 新版本启动失败时换回"
 done
 sudo cat $R/usr/local/bin/nodewatch-agent | cksum | cmp -s - "$work/before" || bad "换回的程序不一致"
-api $base/api/v1/nodes | grep -q '"online":true' || bad "最后节点不在线"
+online || bad "最后节点不在线"
 echo "全部通过"
