@@ -11,6 +11,9 @@ export interface Metrics {
   disk_total: number;
   net_rx_total: number;
   net_tx_total: number;
+  /** 旧版 agent 没有这两项。 */
+  disk_read_total?: number | null;
+  disk_write_total?: number | null;
   uptime: number;
   tcp: number | null;
   udp: number | null;
@@ -96,6 +99,8 @@ export interface Node {
     kernel: string;
     virt: string;
     agent_version: string;
+    /** 指定统计的网卡，空表示自动选择。 */
+    nics: string;
   };
   created_at: number;
   last_seen: number;
@@ -105,12 +110,16 @@ export interface Node {
   latency: Latency[];
   rx_rate: number;
   tx_rate: number;
+  disk_read_rate: number | null;
+  disk_write_rate: number | null;
   meta: NodeMeta;
   region: string;
   region_source: "" | "manual" | "db-ip" | "maxmind" | "other";
   traffic_rx: number;
   traffic_tx: number;
   traffic_used: number;
+  /** 手动校正的差额，已计入 traffic_used。 */
+  traffic_adjust: number;
 }
 
 /** 公开状态页额外公开的内容。 */
@@ -217,6 +226,10 @@ export interface Point {
   disk_total: number | null;
   rx_rate: number | null;
   tx_rate: number | null;
+  tcp: number | null;
+  udp: number | null;
+  disk_read_rate: number | null;
+  disk_write_rate: number | null;
 }
 
 export interface History {
@@ -239,9 +252,8 @@ export interface EmailSettings {
   to: string[];
 }
 
-export type RuleKind = "cpu" | "mem" | "disk" | "latency" | "loss";
+export type RuleKind = "cpu" | "mem" | "disk" | "latency" | "loss" | "conn" | "rx" | "tx";
 
-/** threshold 的单位是百分比，延迟为毫秒。 */
 export interface Site {
   id: number;
   name: string;
@@ -262,6 +274,7 @@ export interface Site {
   hours: { hour: number; total: number; ok: number }[];
 }
 
+/** threshold 的单位是百分比，延迟为毫秒，连接数为个，网速为 Mbps。 */
 export interface AlertRule {
   enabled: boolean;
   threshold: number;
@@ -357,6 +370,14 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   return res.status === 204 ? (undefined as T) : res.json();
 }
 
+/** 供接口文档页发送只读请求，原样返回结果。 */
+export async function tryRequest(path: string): Promise<{ status: number; ms: number; text: string }> {
+  const start = performance.now();
+  const res = await fetch(path);
+  const text = await res.text();
+  return { status: res.status, ms: Math.round(performance.now() - start), text };
+}
+
 async function withSession(request: Promise<Session>): Promise<Session> {
   const session = await request;
   csrf = session.csrf_token;
@@ -378,6 +399,7 @@ export const api = {
   totpRecoveryCodes: (password: string, code: string) =>
     call<RecoveryCodes>("POST", "/2fa/recovery-codes", { password, code }),
   totpDisable: (password: string, code: string) => call<void>("POST", "/2fa/disable", { password, code }),
+  nodes: async () => (await call<{ nodes: Node[] }>("GET", "/nodes")).nodes,
   history: (id: string, from: number, to: number) =>
     call<History>("GET", `/nodes/${id}/metrics?from=${from}&to=${to}`),
   latency: (id: string, from: number, to: number) =>
@@ -402,6 +424,8 @@ export const api = {
   testAlert: (channel: Channel) => call<void>("POST", "/alerts/test", { channel }),
   createEnrollCode: (name: string) => call<EnrollCode>("POST", "/enroll-codes", { name }),
   update: (id: string, name: string, meta: NodeMeta) => call<void>("PATCH", `/nodes/${id}`, { name, meta }),
+  correctTraffic: (id: string, used: number) => call<void>("PUT", `/nodes/${id}/traffic-correction`, { used }),
+  clearTrafficCorrection: (id: string) => call<void>("DELETE", `/nodes/${id}/traffic-correction`),
   publicStatus: () => call<PublicStatus>("GET", "/public/status"),
   statusPage: () => call<StatusPageSettings>("GET", "/status-page"),
   saveStatusPage: (settings: StatusPageSettings) => call<void>("PUT", "/status-page", settings),

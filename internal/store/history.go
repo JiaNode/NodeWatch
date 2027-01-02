@@ -14,6 +14,9 @@ const (
 	retainSlack   = time.Hour // 多留一点，避免查询“最近 7 天”时左边缘缺数据
 )
 
+// countColumn 是后来增加的样本数列的定义；这些列由 Open 添加。
+const countColumn = "INTEGER NOT NULL DEFAULT 0"
+
 func historyTable(name string) string {
 	return `CREATE TABLE IF NOT EXISTS ` + name + ` (
   node_id    TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
@@ -40,12 +43,17 @@ type Point struct {
 	DiskTotal *float64 `json:"disk_total"`
 	RxRate    *float64 `json:"rx_rate"`
 	TxRate    *float64 `json:"tx_rate"`
+	TCP       *float64 `json:"tcp"`
+	UDP       *float64 `json:"udp"`
+	DiskRead  *float64 `json:"disk_read_rate"`
+	DiskWrite *float64 `json:"disk_write_rate"`
 }
 
 // Bucket 是待写入的一分钟数据。各项指标分别记录有效样本数，缺失的样本不影响平均值。
 type Bucket struct {
 	NodeID                           string
 	CPUN, Load1N, MemN, DiskN, RateN int
+	TCPN, UDPN, ION                  int
 	Point
 }
 
@@ -56,18 +64,19 @@ const mergeAvg = `%[1]s = CASE WHEN excluded.%[1]s IS NULL THEN %[1]s WHEN %[1]s
 // weights 是每个平均值列对应的样本数列。
 var weights = map[string]string{
 	"cpu": "cpu_n", "load1": "load1_n", "mem_used": "mem_n", "disk_used": "disk_n", "rx_rate": "rate_n", "tx_rate": "rate_n",
+	"tcp": "tcp_n", "udp": "udp_n", "disk_read": "io_n", "disk_write": "io_n",
 }
 
 func insertHistorySQL(table string) string {
 	q := `INSERT INTO ` + table + `(node_id, ts, cpu, cpu_n, load1, load1_n, mem_used, mem_n, mem_total,
-			disk_used, disk_n, disk_total, rx_rate, tx_rate, rate_n)
-		SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15 WHERE EXISTS (SELECT 1 FROM nodes WHERE id = ?1)
+			disk_used, disk_n, disk_total, rx_rate, tx_rate, rate_n, tcp, tcp_n, udp, udp_n, disk_read, disk_write, io_n)
+		SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22 WHERE EXISTS (SELECT 1 FROM nodes WHERE id = ?1)
 		ON CONFLICT(node_id, ts) DO UPDATE SET `
 	for col, n := range weights {
 		q += fmt.Sprintf(mergeAvg, col, n)
 	}
 	return q + `cpu_n = cpu_n + excluded.cpu_n, load1_n = load1_n + excluded.load1_n, mem_n = mem_n + excluded.mem_n,
-		disk_n = disk_n + excluded.disk_n, rate_n = rate_n + excluded.rate_n,
+		disk_n = disk_n + excluded.disk_n, rate_n = rate_n + excluded.rate_n, tcp_n = tcp_n + excluded.tcp_n, udp_n = udp_n + excluded.udp_n, io_n = io_n + excluded.io_n,
 		mem_total = COALESCE(excluded.mem_total, mem_total), disk_total = COALESCE(excluded.disk_total, disk_total)`
 }
 
@@ -80,7 +89,8 @@ func (s *Store) SaveHistory(buckets []Bucket) error {
 		for _, b := range buckets {
 			for step, q := range map[int64]string{MinuteStep: insertMinute, QuarterStep: insertQuarter} {
 				if _, err := tx.Exec(q, b.NodeID, b.TS/step*step, b.CPU, b.CPUN, b.Load1, b.Load1N,
-					b.MemUsed, b.MemN, b.MemTotal, b.DiskUsed, b.DiskN, b.DiskTotal, b.RxRate, b.TxRate, b.RateN); err != nil {
+					b.MemUsed, b.MemN, b.MemTotal, b.DiskUsed, b.DiskN, b.DiskTotal, b.RxRate, b.TxRate, b.RateN,
+					b.TCP, b.TCPN, b.UDP, b.UDPN, b.DiskRead, b.DiskWrite, b.ION); err != nil {
 					return err
 				}
 			}
@@ -100,7 +110,8 @@ func (s *Store) History(nodeID string, from, to, step, base int64) ([]Point, err
 		return "SUM(" + col + " * " + weights[col] + ") / NULLIF(SUM(" + weights[col] + "), 0)"
 	}
 	rows, err := s.db.Query(`SELECT ts / ?1 * ?1 AS t, `+avg("cpu")+`, `+avg("load1")+`, `+avg("mem_used")+`, MAX(mem_total), `+
-		avg("disk_used")+`, MAX(disk_total), `+avg("rx_rate")+`, `+avg("tx_rate")+`
+		avg("disk_used")+`, MAX(disk_total), `+avg("rx_rate")+`, `+avg("tx_rate")+`, `+
+		avg("tcp")+`, `+avg("udp")+`, `+avg("disk_read")+`, `+avg("disk_write")+`
 		FROM `+table+` WHERE node_id = ?2 AND ts >= ?3 AND ts < ?4 GROUP BY t ORDER BY t`, step, nodeID, from, to)
 	if err != nil {
 		return nil, err
@@ -109,7 +120,8 @@ func (s *Store) History(nodeID string, from, to, step, base int64) ([]Point, err
 	out := []Point{}
 	for rows.Next() {
 		var p Point
-		if err := rows.Scan(&p.TS, &p.CPU, &p.Load1, &p.MemUsed, &p.MemTotal, &p.DiskUsed, &p.DiskTotal, &p.RxRate, &p.TxRate); err != nil {
+		if err := rows.Scan(&p.TS, &p.CPU, &p.Load1, &p.MemUsed, &p.MemTotal, &p.DiskUsed, &p.DiskTotal, &p.RxRate, &p.TxRate,
+			&p.TCP, &p.UDP, &p.DiskRead, &p.DiskWrite); err != nil {
 			return nil, err
 		}
 		out = append(out, p)

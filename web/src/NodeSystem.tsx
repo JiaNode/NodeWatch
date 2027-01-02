@@ -15,6 +15,7 @@ export function System({ node }: { node: Node }) {
     ["内存", m && m.mem_total > 0 && `${bytes(m.mem_used)} / ${bytes(m.mem_total)}`],
     ["交换分区", m && (m.swap_total > 0 ? `${bytes(m.swap_used)} / ${bytes(m.swap_total)}` : "未启用")],
     ["磁盘", m && m.disk_total > 0 && `${bytes(m.disk_used)} / ${bytes(m.disk_total)}`],
+    ["磁盘读写", node.disk_read_rate !== null && node.disk_write_rate !== null && `读 ${bytes(node.disk_read_rate)}/s · 写 ${bytes(node.disk_write_rate)}/s`],
     ["负载（1 / 5 / 15 分钟）", loads.some((v) => typeof v === "number") && loads.map((v) => v?.toFixed(2) ?? "—").join(" / ")],
     ...(m?.gpus ?? []).map((g, i): [string, ReactNode] => [
       m!.gpus!.length > 1 ? `GPU ${i + 1}` : "GPU",
@@ -29,6 +30,7 @@ export function System({ node }: { node: Node }) {
     ["TCP / UDP 连接数", typeof m?.tcp === "number" && `${m.tcp} / ${m.udp ?? "—"}`],
     ["进程数", m?.processes],
     ["已运行", m && m.uptime > 0 && duration(m.uptime)],
+    ["统计的网卡", host.nics ? `${host.nics}${m && m.net_rx_total + m.net_tx_total === 0 ? "（没有找到，请检查名称）" : ""}` : "自动选择"],
     ["连接来源 IP", node.ip],
     ["地区", node.region && `${node.region}${node.region_source === "manual" ? "" : "（自动识别）"}`],
     ["agent 版本", host.agent_version],

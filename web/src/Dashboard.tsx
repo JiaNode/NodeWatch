@@ -50,7 +50,7 @@ const NAV: { label: string; items: { page: Page; title: string; icon: typeof Ser
   {
     label: "设置",
     items: [
-      { page: "keys", title: "API Key", icon: KeyRoundIcon },
+      { page: "keys", title: "API", icon: KeyRoundIcon },
       { page: "security", title: "安全", icon: ShieldIcon },
       { page: "logs", title: "日志", icon: ScrollTextIcon },
     ],

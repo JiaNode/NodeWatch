@@ -73,6 +73,9 @@ ok agent --server $base --code "$code"
 online || bad "节点没有上线"
 sudo cat $R/var/lib/nodewatch-agent/agent.json >"$work/cred"
 pass "安装节点并上线"
+sleep 4
+api $base/api/v1/nodes | grep -q '"disk_read_total":[0-9]' || bad "没有读到磁盘读写数据"
+pass "在 systemd 限制下读取磁盘读写"
 refuse agent --server $base --code "$code"
 if run "$dist" agent --re-enroll --server $base --code "$code"; then bad "注册码被重复使用"; fi
 sudo cat $R/var/lib/nodewatch-agent/agent.json | cmp -s - "$work/cred" || bad "重新注册失败后没有保留原凭证"

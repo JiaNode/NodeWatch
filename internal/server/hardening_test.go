@@ -125,7 +125,7 @@ func TestHugeLoadStaysFinite(t *testing.T) {
 	m := cleanMetrics(protocol.Metrics{Load1: &v, Load5: &v, Load15: &v})
 	var acc minuteAcc
 	for range 100 {
-		acc.add(m, 0, 0, false)
+		acc.add(m, rates{rx: 0, tx: 0, netOK: false})
 	}
 	if _, err := json.Marshal(acc.bucket("n").Point); err != nil {
 		t.Fatal(err)

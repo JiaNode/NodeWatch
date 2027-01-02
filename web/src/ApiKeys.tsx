@@ -9,6 +9,8 @@ import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { type ApiKey, api } from "./api";
 import { Empty, ErrorText, errorMessage } from "./common";
+import { ApiDocs } from "./ApiDocs";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Actions, Command, Confirm, Field, Modal, useSubmit } from "./form";
 import { dateTime } from "./format";
 import { SettingsPage } from "./SettingsPage";
@@ -41,6 +43,13 @@ export function ApiKeys() {
   return (
     <SettingsPage description="让脚本或其他工具读取监控数据。每个 Key 可以单独限制权限、有效期和来源 IP。" action={keys?.length ? add : undefined}>
       <ErrorText>{error}</ErrorText>
+      <Tabs defaultValue="keys" className="gap-5">
+        <TabsList>
+          <TabsTrigger value="keys" className="px-3">API Key</TabsTrigger>
+          <TabsTrigger value="docs" className="px-3">接口文档</TabsTrigger>
+        </TabsList>
+        <TabsContent value="docs"><ApiDocs /></TabsContent>
+        <TabsContent value="keys">
       {keys && !keys.length && (
         <Empty title="还没有 API Key">
           <p>需要用脚本读取数据时，在这里创建一个。</p>
@@ -70,6 +79,8 @@ export function ApiKeys() {
           ))}
         </Card>
       )}
+        </TabsContent>
+      </Tabs>
       {open?.kind === "create" && (
         <Create
           onCreated={(key) => {

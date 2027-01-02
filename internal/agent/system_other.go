@@ -3,8 +3,10 @@
 package agent
 
 import (
+	"errors"
 	"runtime"
 
+	"github.com/shirou/gopsutil/v4/disk"
 	"github.com/shirou/gopsutil/v4/net"
 	"github.com/shirou/gopsutil/v4/process"
 )
@@ -35,3 +37,18 @@ func processes() *int {
 }
 
 func temperature() *float64 { return nil }
+
+func diskIO() (read, write uint64, err error) {
+	disks, err := disk.IOCounters()
+	if err != nil {
+		return 0, 0, err
+	}
+	if len(disks) == 0 {
+		return 0, 0, errors.New("没有找到硬盘")
+	}
+	for _, d := range disks {
+		read += d.ReadBytes
+		write += d.WriteBytes
+	}
+	return read, write, nil
+}

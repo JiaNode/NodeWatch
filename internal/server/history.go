@@ -35,10 +35,11 @@ func (m mean) value() *float64 {
 type minuteAcc struct {
 	ts                              int64
 	cpu, load, mem, disk, rxRt, txR mean
+	tcp, udp, read, write           mean
 	memTotal, diskTotal             uint64
 }
 
-func (a *minuteAcc) add(m protocol.Metrics, rx, tx float64, rateOK bool) {
+func (a *minuteAcc) add(m protocol.Metrics, r rates) {
 	if m.CPU != nil {
 		a.cpu.add(*m.CPU)
 	}
@@ -53,9 +54,19 @@ func (a *minuteAcc) add(m protocol.Metrics, rx, tx float64, rateOK bool) {
 		a.disk.add(float64(m.DiskUsed))
 		a.diskTotal = m.DiskTotal
 	}
-	if rateOK {
-		a.rxRt.add(rx)
-		a.txR.add(tx)
+	if r.netOK {
+		a.rxRt.add(r.rx)
+		a.txR.add(r.tx)
+	}
+	if m.TCP != nil {
+		a.tcp.add(float64(*m.TCP))
+	}
+	if m.UDP != nil {
+		a.udp.add(float64(*m.UDP))
+	}
+	if r.read != nil && r.write != nil {
+		a.read.add(*r.read)
+		a.write.add(*r.write)
 	}
 }
 
@@ -67,16 +78,18 @@ func (a *minuteAcc) bucket(nodeID string) store.Bucket {
 		f := float64(v)
 		return &f
 	}
-	return store.Bucket{NodeID: nodeID, CPUN: a.cpu.n, Load1N: a.load.n, MemN: a.mem.n, DiskN: a.disk.n, RateN: a.rxRt.n, Point: store.Point{
-		TS: a.ts, CPU: a.cpu.value(), Load1: a.load.value(),
-		MemUsed: a.mem.value(), MemTotal: total(a.memTotal),
-		DiskUsed: a.disk.value(), DiskTotal: total(a.diskTotal),
-		RxRate: a.rxRt.value(), TxRate: a.txR.value(),
-	}}
+	return store.Bucket{NodeID: nodeID, CPUN: a.cpu.n, Load1N: a.load.n, MemN: a.mem.n, DiskN: a.disk.n, RateN: a.rxRt.n,
+		TCPN: a.tcp.n, UDPN: a.udp.n, ION: a.read.n, Point: store.Point{
+			TS: a.ts, CPU: a.cpu.value(), Load1: a.load.value(),
+			MemUsed: a.mem.value(), MemTotal: total(a.memTotal),
+			DiskUsed: a.disk.value(), DiskTotal: total(a.diskTotal),
+			RxRate: a.rxRt.value(), TxRate: a.txR.value(),
+			TCP: a.tcp.value(), UDP: a.udp.value(), DiskRead: a.read.value(), DiskWrite: a.write.value(),
+		}}
 }
 
 // record 把样本计入当前分钟；调用方必须持有 h.mu。
-func (h *hub) record(n *nodeState, m protocol.Metrics, rx, tx float64, rateOK bool, now time.Time) {
+func (h *hub) record(n *nodeState, m protocol.Metrics, r rates, now time.Time) {
 	ts := now.Unix() / store.MinuteStep * store.MinuteStep
 	if n.minute != nil && n.minute.ts != ts {
 		h.finished = append(h.finished, n.minute.bucket(n.ID))
@@ -85,7 +98,7 @@ func (h *hub) record(n *nodeState, m protocol.Metrics, rx, tx float64, rateOK bo
 	if n.minute == nil {
 		n.minute = &minuteAcc{ts: ts}
 	}
-	n.minute.add(m, rx, tx, rateOK)
+	n.minute.add(m, r)
 }
 
 // takeFinished 取走已结束的分钟；all 为 true 时连当前分钟一起取走（关闭面板时使用）。
@@ -179,5 +192,9 @@ func (s *Server) nodeHistory(w http.ResponseWriter, r *http.Request, _, _ string
 
 func (s *Server) historyData(q historyQuery) (any, error) {
 	points, err := s.Store.History(q.id, q.from, q.to, q.step, q.base)
-	return map[string]any{"from": q.from, "to": q.to, "step": q.step, "points": points}, err
+	return historyView(q, points), err
+}
+
+func historyView(q historyQuery, points []store.Point) any {
+	return map[string]any{"from": q.from, "to": q.to, "step": q.step, "points": points}
 }

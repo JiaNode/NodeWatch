@@ -58,6 +58,7 @@ type HostInfo struct {
 	Kernel       string `json:"kernel"`
 	Virt         string `json:"virt"` // 虚拟化类型，物理机为空
 	AgentVersion string `json:"agent_version"`
+	NICs         string `json:"nics"` // 指定统计的网卡，用逗号分隔；空表示自动选择
 }
 
 // Metrics 是一次采样。采集失败的项为 nil 或 total=0，前端显示为“—”。
@@ -83,12 +84,15 @@ type Metrics struct {
 	DiskTotal  uint64   `json:"disk_total"`
 	NetRxTotal uint64   `json:"net_rx_total"`
 	NetTxTotal uint64   `json:"net_tx_total"`
-	Uptime     uint64   `json:"uptime"`
-	TCP        *int     `json:"tcp"` // 正在使用的套接字数，含监听
-	UDP        *int     `json:"udp"`
-	Processes  *int     `json:"processes"`
-	Temp       *float64 `json:"temp"` // CPU 温度，摄氏度；虚拟机通常没有
-	GPUs       []GPU    `json:"gpus"` // nil 表示 agent 未开启采集或读取失败，空列表表示没有显卡
+	// 所有物理硬盘自开机以来的读写字节数，读取不到时为 nil
+	DiskReadTotal  *uint64  `json:"disk_read_total"`
+	DiskWriteTotal *uint64  `json:"disk_write_total"`
+	Uptime         uint64   `json:"uptime"`
+	TCP            *int     `json:"tcp"` // 正在使用的套接字数，含监听
+	UDP            *int     `json:"udp"`
+	Processes      *int     `json:"processes"`
+	Temp           *float64 `json:"temp"` // CPU 温度，摄氏度；虚拟机通常没有
+	GPUs           []GPU    `json:"gpus"` // nil 表示 agent 未开启采集或读取失败，空列表表示没有显卡
 }
 
 type AgentConfig struct {

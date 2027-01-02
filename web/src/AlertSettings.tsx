@@ -19,6 +19,9 @@ const RULES: { kind: RuleKind; label: string; unit: string; max: number; hint: s
   { kind: "disk", label: "磁盘", unit: "%", max: 100, hint: "使用率持续过高" },
   { kind: "latency", label: "延迟", unit: "ms", max: 60000, hint: "到任一监测目标的延迟持续过高" },
   { kind: "loss", label: "丢包", unit: "%", max: 100, hint: "到任一监测目标的平均丢包率过高" },
+  { kind: "conn", label: "连接数", unit: "个", max: 10000000, hint: "TCP 和 UDP 连接总数持续过高，可能是被攻击或程序没有释放连接" },
+  { kind: "rx", label: "下行网速", unit: "Mbps", max: 1000000, hint: "持续过高；8 Mbps 约等于每秒 1 MB" },
+  { kind: "tx", label: "上行网速", unit: "Mbps", max: 1000000, hint: "持续过高，可以发现异常跑流量" },
 ];
 
 export function AlertSettings() {
@@ -131,7 +134,7 @@ function SettingsForm({ data, saved, onEdit, onSaved }: { data: Alerts; saved: b
         <Toggle name="sites" label="网站提醒" hint="网站打不开或恢复时，以及证书到期前 14 天和前 3 天" defaultChecked={data.sites} />
       </Section>
 
-      <Section title="资源和延迟告警" description="达到阈值并持续设定的时间后通知一次，恢复正常同样长的时间后再通知一次。对所有节点生效。">
+      <Section title="资源、网络和延迟告警" description="达到阈值并持续设定的时间后通知一次，恢复正常同样长的时间后再通知一次。对所有节点生效。">
         {RULES.map((r) => (
           <RuleFields key={r.kind} {...r} rule={data.rules[r.kind]} />
         ))}
@@ -319,7 +322,8 @@ function eventLabel(e: AlertEvent) {
   const rule = RULES.find((r) => r.kind === e.kind);
   if (e.kind === "site") return `网站异常：${e.target_name}`;
   if (!rule) return "离线";
-  const value = rule.unit === "ms" ? `${Math.round(e.value)} ms` : `${Math.floor(e.value * 10) / 10}%`;
+  const short = Math.floor(e.value * 10) / 10;
+  const value = { ms: `${Math.round(e.value)} ms`, 个: `${Math.floor(e.value)}`, Mbps: `${short} Mbps` }[rule.unit] ?? `${short}%`;
   return `${e.target_name ? `${e.target_name} ` : ""}${rule.label} ${value}`;
 }
 

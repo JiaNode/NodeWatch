@@ -30,6 +30,12 @@ CREATE TABLE IF NOT EXISTS traffic_daily (
   tx      INTEGER NOT NULL,
   PRIMARY KEY (node_id, day)
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS traffic_adjust (
+  node_id TEXT PRIMARY KEY REFERENCES nodes(id) ON DELETE CASCADE,
+  period  INTEGER NOT NULL,
+  mode    TEXT NOT NULL,
+  bytes   INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS notices (
   key        TEXT PRIMARY KEY,
   created_at INTEGER NOT NULL
@@ -90,6 +96,7 @@ func (s *Store) UpdateNode(id string, name *string, meta *NodeMeta) error {
 type Counter struct {
 	Rx, Tx uint64
 	BootAt int64
+	NICs   string // 当时统计的网卡；改变后两次的累计值不能相减
 }
 
 type Traffic struct{ Rx, Tx uint64 }
@@ -104,10 +111,10 @@ type TrafficUpdate struct {
 func (s *Store) SaveTraffic(updates []TrafficUpdate) error {
 	return s.tx(func(tx *sql.Tx) error {
 		for _, u := range updates {
-			if _, err := tx.Exec(`INSERT INTO traffic_state(node_id, rx, tx, boot_at)
-				SELECT ?1, ?2, ?3, ?4 WHERE EXISTS (SELECT 1 FROM nodes WHERE id = ?1)
-				ON CONFLICT(node_id) DO UPDATE SET rx = excluded.rx, tx = excluded.tx, boot_at = excluded.boot_at`,
-				u.NodeID, int64(u.Counter.Rx), int64(u.Counter.Tx), u.Counter.BootAt); err != nil {
+			if _, err := tx.Exec(`INSERT INTO traffic_state(node_id, rx, tx, boot_at, nics)
+				SELECT ?1, ?2, ?3, ?4, ?5 WHERE EXISTS (SELECT 1 FROM nodes WHERE id = ?1)
+				ON CONFLICT(node_id) DO UPDATE SET rx = excluded.rx, tx = excluded.tx, boot_at = excluded.boot_at, nics = excluded.nics`,
+				u.NodeID, int64(u.Counter.Rx), int64(u.Counter.Tx), u.Counter.BootAt, u.Counter.NICs); err != nil {
 				return err
 			}
 			for day, t := range u.Days {
@@ -164,6 +171,52 @@ func (s *Store) NodeTraffic(id string, day int) (map[int]Traffic, error) {
 		out[d] = t
 	}
 	return out, rows.Err()
+}
+
+// TrafficAdjust 是手动校正的差额，只在同一计费周期、同一计费方式下有效。
+type TrafficAdjust struct {
+	Period int // 周期第一天，YYYYMMDD
+	Mode   string
+	Bytes  int64 // 可以为负
+}
+
+func (s *Store) TrafficAdjusts() (map[string]TrafficAdjust, error) {
+	rows, err := s.db.Query(`SELECT node_id, period, mode, bytes FROM traffic_adjust`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]TrafficAdjust{}
+	for rows.Next() {
+		var id string
+		var a TrafficAdjust
+		if err := rows.Scan(&id, &a.Period, &a.Mode, &a.Bytes); err != nil {
+			return nil, err
+		}
+		out[id] = a
+	}
+	return out, rows.Err()
+}
+
+// SetTrafficAdjust 保存校正（nil 表示取消），并清除 resetNotices 里的提醒标记，让用量再次达到阈值时能重新提醒。
+func (s *Store) SetTrafficAdjust(id string, a *TrafficAdjust, resetNotices []string) error {
+	return s.tx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`DELETE FROM traffic_adjust WHERE node_id = ?`, id); err != nil {
+			return err
+		}
+		if a != nil {
+			if err := requireRow(tx.Exec(`INSERT INTO traffic_adjust(node_id, period, mode, bytes)
+				SELECT ?1, ?2, ?3, ?4 WHERE EXISTS (SELECT 1 FROM nodes WHERE id = ?1)`, id, a.Period, a.Mode, a.Bytes)); err != nil {
+				return err
+			}
+		}
+		for _, k := range resetNotices {
+			if _, err := tx.Exec(`DELETE FROM notices WHERE key = ?`, k); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 func (s *Store) NoticeSent(key string) (bool, error) {

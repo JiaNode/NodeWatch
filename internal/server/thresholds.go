@@ -16,14 +16,23 @@ const (
 	ruleDisk    = "disk"
 	ruleLatency = "latency"
 	ruleLoss    = "loss"
+	ruleConn    = "conn" // TCP 与 UDP 连接数之和
+	ruleRx      = "rx"
+	ruleTx      = "tx"
 
 	maxRuleMinutes = 60
 	maxLatencyMS   = 60000
+	maxConnections = 10000000
+	maxMbps        = 1000000
 )
 
-var ruleNames = map[string]string{ruleCPU: "CPU", ruleMem: "内存", ruleDisk: "磁盘", ruleLatency: "延迟", ruleLoss: "丢包"}
+var ruleNames = map[string]string{ruleCPU: "CPU", ruleMem: "内存", ruleDisk: "磁盘", ruleLatency: "延迟", ruleLoss: "丢包",
+	ruleConn: "连接数", ruleRx: "下行网速", ruleTx: "上行网速"}
 
-// metricRule 是一类指标的告警条件。Threshold 的单位是百分比，延迟为毫秒。
+// 按通知中出现的顺序排列
+var nodeRules, probeRules = []string{ruleCPU, ruleMem, ruleDisk, ruleConn, ruleRx, ruleTx}, []string{ruleLatency, ruleLoss}
+
+// metricRule 是一类指标的告警条件。Threshold 的单位是百分比，延迟为毫秒，连接数为个，网速为 Mbps。
 type metricRule struct {
 	Enabled   bool    `json:"enabled"`
 	Threshold float64 `json:"threshold"`
@@ -38,6 +47,9 @@ func defaultRules() map[string]metricRule {
 		ruleDisk:    {Threshold: 90, Minutes: 10},
 		ruleLatency: {Threshold: 300, Minutes: 10},
 		ruleLoss:    {Threshold: 20, Minutes: 10},
+		ruleConn:    {Threshold: 1000, Minutes: 10},
+		ruleRx:      {Threshold: 100, Minutes: 10},
+		ruleTx:      {Threshold: 100, Minutes: 10},
 	}
 }
 
@@ -47,12 +59,17 @@ func validateRules(rules map[string]metricRule) string {
 		if !ok {
 			return "不支持的告警指标"
 		}
-		if kind == ruleLatency {
-			if !(r.Threshold >= 1 && r.Threshold <= maxLatencyMS) {
-				return "延迟阈值应为 1–60000 毫秒"
-			}
-		} else if !(r.Threshold >= 1 && r.Threshold <= 100) {
-			return name + "阈值应为 1–100%"
+		limit, unit := 100.0, "%"
+		switch kind {
+		case ruleLatency:
+			limit, unit = maxLatencyMS, " 毫秒"
+		case ruleConn:
+			limit, unit = maxConnections, ""
+		case ruleRx, ruleTx:
+			limit, unit = maxMbps, " Mbps"
+		}
+		if !(r.Threshold >= 1 && r.Threshold <= limit) {
+			return fmt.Sprintf("%s阈值应为 1–%.0f%s", name, limit, unit)
 		}
 		if r.Minutes < 1 || r.Minutes > maxRuleMinutes {
 			return name + "持续时间应为 1–60 分钟"
@@ -140,7 +157,7 @@ func (s *Server) checkThresholds() error {
 		}
 	}
 	active := func(kind string) bool { return cfg.Enabled && cfg.Rules[kind].Enabled }
-	anyActive := slices.ContainsFunc([]string{ruleCPU, ruleMem, ruleDisk, ruleLatency, ruleLoss}, active)
+	anyActive := slices.ContainsFunc(nodeRules, active) || slices.ContainsFunc(probeRules, active)
 	if !anyActive && len(open) == 0 {
 		return nil
 	}
@@ -190,7 +207,7 @@ func (s *Server) checkThresholds() error {
 			}
 			continue
 		}
-		if active(ruleCPU) || active(ruleMem) || active(ruleDisk) {
+		if slices.ContainsFunc(nodeRules, active) {
 			points, err := s.Store.History(id, from, end, store.MinuteStep, store.MinuteStep)
 			if err != nil {
 				return err
@@ -201,14 +218,26 @@ func (s *Server) checkThresholds() error {
 					values[kind] = append(values[kind], minuteValue{ts, *used / *total * 100})
 				}
 			}
+			add := func(kind string, ts int64, v *float64, scale float64) {
+				if v != nil {
+					values[kind] = append(values[kind], minuteValue{ts, *v * scale})
+				}
+			}
 			for _, p := range points {
-				if p.CPU != nil {
-					values[ruleCPU] = append(values[ruleCPU], minuteValue{p.TS, *p.CPU})
+				add(ruleCPU, p.TS, p.CPU, 1)
+				add(ruleRx, p.TS, p.RxRate, 8/1e6)
+				add(ruleTx, p.TS, p.TxRate, 8/1e6)
+				if conn := p.TCP; conn != nil {
+					if p.UDP != nil {
+						sum := *conn + *p.UDP
+						conn = &sum
+					}
+					add(ruleConn, p.TS, conn, 1)
 				}
 				percent(ruleMem, p.TS, p.MemUsed, p.MemTotal)
 				percent(ruleDisk, p.TS, p.DiskUsed, p.DiskTotal)
 			}
-			for _, kind := range []string{ruleCPU, ruleMem, ruleDisk} {
+			for _, kind := range nodeRules {
 				if active(kind) {
 					check(n, kind, "", "", values[kind])
 				}
@@ -263,11 +292,17 @@ func (n messageNode) metricText() string {
 }
 
 func formatMetric(kind string, v float64) string {
-	if kind == ruleLatency {
-		return strconv.FormatFloat(v, 'f', 0, 64) + " ms"
-	}
 	// 保留一位小数，避免 89.6% 显示成 90% 而看起来与阈值矛盾。
-	return strconv.FormatFloat(float64(int(v*10))/10, 'f', -1, 64) + "%"
+	short := strconv.FormatFloat(float64(int(v*10))/10, 'f', -1, 64)
+	switch kind {
+	case ruleLatency:
+		return strconv.FormatFloat(v, 'f', 0, 64) + " ms"
+	case ruleConn:
+		return strconv.Itoa(int(v))
+	case ruleRx, ruleTx:
+		return short + " Mbps"
+	}
+	return short + "%"
 }
 
 func highMessage(nodes []messageNode, now time.Time) message {

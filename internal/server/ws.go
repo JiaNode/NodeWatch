@@ -183,6 +183,7 @@ func cleanHost(h protocol.HostInfo) protocol.HostInfo {
 	h.Kernel = cleanText(h.Kernel, 128)
 	h.Virt = cleanText(h.Virt, 32)
 	h.AgentVersion = cleanText(h.AgentVersion, 32)
+	h.NICs = cleanText(h.NICs, 128)
 	h.CPUCores = min(max(h.CPUCores, 0), 4096)
 	h.CPUPhysical = min(max(h.CPUPhysical, 0), h.CPUCores)
 	return h
@@ -226,6 +227,12 @@ func cleanMetrics(m protocol.Metrics) protocol.Metrics {
 	m.SwapUsed = min(m.SwapUsed, m.SwapTotal)
 	m.NetRxTotal = min(m.NetRxTotal, store.MaxTraffic)
 	m.NetTxTotal = min(m.NetTxTotal, store.MaxTraffic)
+	for _, total := range []**uint64{&m.DiskReadTotal, &m.DiskWriteTotal} {
+		if *total != nil {
+			v := min(**total, store.MaxTraffic)
+			*total = &v
+		}
+	}
 	m.MemUsed = min(m.MemUsed, m.MemTotal)
 	m.DiskUsed = min(m.DiskUsed, m.DiskTotal)
 	return m

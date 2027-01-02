@@ -26,9 +26,10 @@ const (
 )
 
 type Options struct {
-	GPU               bool // 采集显卡，默认关闭
-	NoProbe           bool // 忽略面板下发的延迟监测目标
-	AllowPrivateProbe bool // 允许检测内网和本机地址
+	GPU               bool     // 采集显卡，默认关闭
+	NICs              []string // 只统计这些网卡，空表示自动选择
+	NoProbe           bool     // 忽略面板下发的延迟监测目标
+	AllowPrivateProbe bool     // 允许检测内网和本机地址
 }
 
 type prober struct {

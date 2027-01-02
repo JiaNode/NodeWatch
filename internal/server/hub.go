@@ -25,19 +25,21 @@ type hub struct {
 
 type nodeState struct {
 	store.Node
-	conn     *agentConn // nil 表示离线
-	metrics  *protocol.Metrics
-	sampleAt time.Time
-	rxRate   float64
-	txRate   float64
-	minute   *minuteAcc
-	onlineAt time.Time // 本次连接建立的时间
-	latency  map[int64]protocol.ProbeResult
-	hourly   map[int64]latencyStats
+	conn                *agentConn // nil 表示离线
+	metrics             *protocol.Metrics
+	sampleAt            time.Time
+	rxRate              float64
+	txRate              float64
+	diskRead, diskWrite *float64
+	minute              *minuteAcc
+	onlineAt            time.Time // 本次连接建立的时间
+	latency             map[int64]protocol.ProbeResult
+	hourly              map[int64]latencyStats
 
 	traffic      map[int]store.Traffic // 尚未写库的每日增量
 	trafficDirty bool
 	usage        store.Traffic // 本计费周期用量，每分钟更新
+	adjust       int64         // 手动校正的差额
 }
 
 type agentConn struct {
@@ -60,7 +62,10 @@ type NodeView struct {
 	Latency   []latencyView     `json:"latency"`
 	RxRate    float64           `json:"rx_rate"`
 	TxRate    float64           `json:"tx_rate"`
-	Meta      store.NodeMeta    `json:"meta"`
+	// 硬盘读写速度，单位为字节每秒；没有数据时为 null
+	DiskReadRate  *float64       `json:"disk_read_rate"`
+	DiskWriteRate *float64       `json:"disk_write_rate"`
+	Meta          store.NodeMeta `json:"meta"`
 	// Region 是实际生效的地区：优先用手动填写的，否则用自动识别的。
 	Region       string `json:"region"`
 	RegionSource string `json:"region_source"` // manual、db-ip、maxmind、other，或空
@@ -68,6 +73,8 @@ type NodeView struct {
 	TrafficRx   uint64 `json:"traffic_rx"`
 	TrafficTx   uint64 `json:"traffic_tx"`
 	TrafficUsed uint64 `json:"traffic_used"`
+	// TrafficAdjust 是手动校正的差额，已计入 TrafficUsed
+	TrafficAdjust int64 `json:"traffic_adjust"`
 }
 
 func newHub(nodes []store.Node) *hub {
@@ -126,6 +133,7 @@ func (h *hub) attach(id string, host protocol.HostInfo, c *agentConn, now time.T
 	}
 	n.conn, n.Host, n.LastSeen = c, host, now.Unix()
 	n.metrics, n.rxRate, n.txRate, n.onlineAt, n.latency = nil, 0, 0, now, nil
+	n.diskRead, n.diskWrite = nil, nil
 	h.version++
 	h.agents.Add(1)
 	return true
@@ -138,6 +146,7 @@ func (h *hub) detach(id string, c *agentConn) {
 	if n := h.nodes[id]; n != nil && n.conn == c {
 		n.conn = nil
 		n.rxRate, n.txRate = 0, 0
+		n.diskRead, n.diskWrite = nil, nil
 		h.version++
 	}
 }
@@ -155,6 +164,36 @@ func (h *hub) setRegion(id string, c *agentConn, region, source string) bool {
 	return true
 }
 
+// rates 是两次采样之间的速率，单位为字节每秒。
+type rates struct {
+	rx, tx      float64
+	netOK       bool
+	read, write *float64
+}
+
+// ratesBetween 计算速率。计数器变小说明节点重启或设备变化，这次无法算出真实速率。
+func ratesBetween(prev, cur protocol.Metrics, secs float64) (r rates) {
+	if secs <= 0 {
+		return
+	}
+	// 从 0 变为有值是网卡刚刚能读到，差额是开机以来的总量，不是这几秒的流量。
+	appeared := prev.NetRxTotal == 0 && prev.NetTxTotal == 0 && (cur.NetRxTotal > 0 || cur.NetTxTotal > 0)
+	if !appeared && cur.NetRxTotal >= prev.NetRxTotal && cur.NetTxTotal >= prev.NetTxTotal {
+		r.rx = float64(cur.NetRxTotal-prev.NetRxTotal) / secs
+		r.tx = float64(cur.NetTxTotal-prev.NetTxTotal) / secs
+		r.netOK = true
+	}
+	per := func(prev, cur *uint64) *float64 {
+		if prev == nil || cur == nil || *cur < *prev {
+			return nil
+		}
+		v := float64(*cur-*prev) / secs
+		return &v
+	}
+	r.read, r.write = per(prev.DiskReadTotal, cur.DiskReadTotal), per(prev.DiskWriteTotal, cur.DiskWriteTotal)
+	return
+}
+
 func (h *hub) report(id string, c *agentConn, m protocol.Metrics, now time.Time) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -162,20 +201,13 @@ func (h *hub) report(id string, c *agentConn, m protocol.Metrics, now time.Time)
 	if n == nil || n.conn != c {
 		return
 	}
-	rateOK := false
+	var r rates
 	if n.metrics != nil {
-		if secs := now.Sub(n.sampleAt).Seconds(); secs > 0 {
-			n.rxRate, n.txRate = 0, 0
-			// 计数器变小说明节点重启或网卡重建，这次无法算出真实速率。
-			if m.NetRxTotal >= n.metrics.NetRxTotal && m.NetTxTotal >= n.metrics.NetTxTotal {
-				n.rxRate = float64(m.NetRxTotal-n.metrics.NetRxTotal) / secs
-				n.txRate = float64(m.NetTxTotal-n.metrics.NetTxTotal) / secs
-				rateOK = true
-			}
-		}
+		r = ratesBetween(*n.metrics, m, now.Sub(n.sampleAt).Seconds())
 	}
+	n.rxRate, n.txRate, n.diskRead, n.diskWrite = r.rx, r.tx, r.read, r.write
 	n.countTraffic(m, now)
-	h.record(n, m, n.rxRate, n.txRate, rateOK, now)
+	h.record(n, m, r, now)
 	n.metrics, n.sampleAt, n.LastSeen = &m, now, now.Unix()
 	h.version++
 }
@@ -210,7 +242,8 @@ func (h *hub) snapshot() ([]NodeView, uint64) {
 			ID: n.ID, Name: n.Name, Online: n.conn != nil, Host: n.Host,
 			CreatedAt: n.CreatedAt, LastSeen: n.LastSeen,
 			Metrics: n.metrics, RxRate: n.rxRate, TxRate: n.txRate, Meta: n.Meta,
-			TrafficRx: n.usage.Rx, TrafficTx: n.usage.Tx, TrafficUsed: trafficUsed(n.Meta.TrafficMode, n.usage),
+			DiskReadRate: n.diskRead, DiskWriteRate: n.diskWrite,
+			TrafficRx: n.usage.Rx, TrafficTx: n.usage.Tx, TrafficUsed: adjusted(trafficUsed(n.Meta.TrafficMode, n.usage), n.adjust), TrafficAdjust: n.adjust,
 		})
 	}
 	slices.SortFunc(out, func(a, b NodeView) int {

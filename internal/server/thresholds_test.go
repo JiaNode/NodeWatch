@@ -189,7 +189,7 @@ func TestRuleSettings(t *testing.T) {
 	e := setup(t)
 	r := e.setupAlerts() // 请求里没有 rules：旧客户端仍可用，规则保持默认关闭
 	cfg, _ := e.srv.alertSettings()
-	if len(cfg.Rules) != 5 || cfg.Rules["cpu"].Enabled || cfg.Rules["latency"].Threshold != 300 {
+	if len(cfg.Rules) != 8 || cfg.Rules["cpu"].Enabled || cfg.Rules["latency"].Threshold != 300 {
 		t.Fatalf("默认规则：%+v", cfg.Rules)
 	}
 	put := func(status int, rules map[string]any) {
@@ -199,13 +199,13 @@ func TestRuleSettings(t *testing.T) {
 		e.want(status, "PUT", "/api/v1/alerts", body)
 	}
 	for _, bad := range []map[string]any{
-		{"cpu": rule(0, 5)}, {"cpu": rule(101, 5)}, {"latency": rule(60001, 5)}, {"loss": rule(20, 0)}, {"mem": rule(90, 61)}, {"nope": rule(1, 1)}, {"disk": map[string]any{"enabled": true}},
+		{"cpu": rule(0, 5)}, {"cpu": rule(101, 5)}, {"latency": rule(60001, 5)}, {"loss": rule(20, 0)}, {"mem": rule(90, 61)}, {"nope": rule(1, 1)}, {"conn": rule(0, 5)}, {"rx": rule(2e6, 5)}, {"disk": map[string]any{"enabled": true}},
 	} {
 		put(400, bad)
 	}
 	put(204, map[string]any{"cpu": rule(80, 3)})
 	put(204, map[string]any{"mem": rule(70, 3)})
-	if cfg, _ = e.srv.alertSettings(); cfg.Rules["cpu"].Threshold != 80 || cfg.Rules["mem"].Threshold != 70 || len(cfg.Rules) != 5 {
+	if cfg, _ = e.srv.alertSettings(); cfg.Rules["cpu"].Threshold != 80 || cfg.Rules["mem"].Threshold != 70 || len(cfg.Rules) != 8 {
 		t.Fatalf("省略的规则应保留：%+v", cfg.Rules)
 	}
 }

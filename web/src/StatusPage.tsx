@@ -22,7 +22,7 @@ function toNode(n: PublicNode): Node {
     id: n.id ?? "",
     name: n.name,
     online: n.online,
-    host: { hostname: "", os: "", platform: n.info?.os ?? "", arch: "", cpu_model: "", cpu_cores: n.info?.cpu_cores ?? 0, cpu_physical_cores: 0, kernel: "", virt: "", agent_version: "" },
+    host: { hostname: "", os: "", platform: n.info?.os ?? "", arch: "", cpu_model: "", cpu_cores: n.info?.cpu_cores ?? 0, cpu_physical_cores: 0, kernel: "", virt: "", agent_version: "", nics: "" },
     created_at: 0,
     last_seen: 0,
     metrics: n.online
@@ -37,6 +37,8 @@ function toNode(n: PublicNode): Node {
     latency: (n.latency ?? []).map((l) => ({ ...l, error: "", avg_1h: null, min_1h: null, max_1h: null, tail_1h: null, loss_1h: null })),
     rx_rate: n.rx_rate,
     tx_rate: n.tx_rate,
+    disk_read_rate: null,
+    disk_write_rate: null,
     meta: {
       group: n.group, note: "", public_note: n.note, region: "", tags: n.info?.tags ?? [], price: n.billing?.price ?? "", price_amount: 0, currency: "",
       cycle_days: 0, auto_renewal: n.billing?.auto_renewal ?? false, expires_on: n.billing?.expires_on ?? "", sort: 0, public: true,
@@ -47,6 +49,7 @@ function toNode(n: PublicNode): Node {
     traffic_rx: n.traffic?.rx ?? 0,
     traffic_tx: n.traffic?.tx ?? 0,
     traffic_used: n.traffic?.used ?? 0,
+    traffic_adjust: 0,
   };
 }
 

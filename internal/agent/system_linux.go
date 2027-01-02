@@ -48,3 +48,20 @@ func temperature() *float64 {
 	}
 	return cpuTemperature(readings)
 }
+
+// diskIO 返回所有物理硬盘自开机以来的读写字节数。
+func diskIO() (read, write uint64, err error) {
+	entries, err := os.ReadDir("/sys/block")
+	if err != nil {
+		return 0, 0, err
+	}
+	stats, err := os.ReadFile("/proc/diskstats")
+	if err != nil {
+		return 0, 0, err
+	}
+	blocks := make([]string, len(entries))
+	for i, e := range entries {
+		blocks[i] = e.Name()
+	}
+	return parseDiskstats(string(stats), blocks)
+}

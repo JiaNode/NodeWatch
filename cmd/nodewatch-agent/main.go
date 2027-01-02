@@ -17,7 +17,8 @@ import (
 
 const usage = `用法：
   nodewatch-agent enroll -server URL -code CODE [-config FILE]   注册本机（只需一次）
-  nodewatch-agent run [-config FILE] [-no-probe] [-gpu]          开始上报
+  nodewatch-agent run [-config FILE] [-nic 网卡] [-no-probe] [-gpu]   开始上报
+  nodewatch-agent nics                                          列出网卡和流量
   nodewatch-agent version                                       显示版本`
 
 func main() {
@@ -33,6 +34,8 @@ func main() {
 		err = enroll(ctx, os.Args[2:])
 	case "run":
 		err = run(ctx, os.Args[2:])
+	case "nics":
+		err = agent.PrintNICs(os.Stdout)
 	case "version":
 		fmt.Println(version.Version)
 	default:
@@ -79,6 +82,7 @@ func run(ctx context.Context, args []string) error {
 	noProbe := f.Bool("no-probe", false, "不参与延迟监测，忽略面板设置的目标")
 	private := f.Bool("allow-private-probe", false, "允许延迟监测连接内网和本机地址")
 	gpu := f.Bool("gpu", false, "采集显卡使用率、显存和温度（NVIDIA；Linux 上还支持 AMD）")
+	nic := f.String("nic", os.Getenv("NODEWATCH_NIC"), "只统计这些网卡的流量，用逗号分隔；也可用环境变量 NODEWATCH_NIC 设置。默认自动排除虚拟网卡")
 	f.Parse(args)
 	cred, err := agent.LoadCredentials(*config)
 	if errors.Is(err, os.ErrNotExist) {
@@ -86,6 +90,6 @@ func run(ctx context.Context, args []string) error {
 	} else if err != nil {
 		return err
 	}
-	agent.Run(ctx, cred, agent.Options{NoProbe: *noProbe, AllowPrivateProbe: *private, GPU: *gpu})
+	agent.Run(ctx, cred, agent.Options{NoProbe: *noProbe, AllowPrivateProbe: *private, GPU: *gpu, NICs: agent.ParseNICs(*nic)})
 	return nil
 }

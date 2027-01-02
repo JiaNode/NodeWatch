@@ -1,7 +1,9 @@
 package server
 
 import (
+	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -37,15 +39,18 @@ func trafficUsed(mode string, t store.Traffic) uint64 {
 // countTraffic 根据累计值计算增量；调用方必须持有 h.mu。
 // 断线期间的流量也会计入，因为计数器会保存在数据库中。
 func (n *nodeState) countTraffic(m protocol.Metrics, now time.Time) {
-	cur := store.Counter{Rx: m.NetRxTotal, Tx: m.NetTxTotal, BootAt: now.Unix() - int64(min(m.Uptime, 1<<40))}
+	if m.NetRxTotal == 0 && m.NetTxTotal == 0 {
+		return // 没有读到网卡。保留旧基线，否则恢复后会把开机以来的流量全部算进来
+	}
+	cur := store.Counter{Rx: m.NetRxTotal, Tx: m.NetTxTotal, NICs: n.Host.NICs, BootAt: now.Unix() - int64(min(m.Uptime, 1<<40))}
 	if m.Uptime == 0 {
 		cur.BootAt = 0 // 未采集到运行时间，无法判断是否重启
 	}
 	prev := n.Counter
 	n.Counter = &cur
 	n.trafficDirty = true
-	if prev == nil {
-		return // 首次上报只作基线，不把安装前的流量算进来
+	if prev == nil || prev.NICs != cur.NICs {
+		return // 首次上报或换了统计的网卡：只作基线
 	}
 	var delta store.Traffic
 	switch {
@@ -112,6 +117,10 @@ func (s *Server) refreshUsage() error {
 	if err != nil {
 		return err
 	}
+	adjusts, err := s.Store.TrafficAdjusts()
+	if err != nil {
+		return err
+	}
 	s.hub.mu.Lock()
 	defer s.hub.mu.Unlock()
 	for id, n := range s.hub.nodes {
@@ -123,12 +132,87 @@ func (s *Server) refreshUsage() error {
 				sum.Tx += t.Tx
 			}
 		}
-		if n.usage != sum {
-			n.usage = sum
+		var adjust int64
+		if a := adjusts[id]; a.Period == start && a.Mode == n.Meta.TrafficMode {
+			adjust = a.Bytes
+		}
+		if n.usage != sum || n.adjust != adjust {
+			n.usage, n.adjust = sum, adjust
 			s.hub.version++
 		}
 	}
 	return nil
+}
+
+// adjusted 把校正差额加到用量上，结果不小于 0。
+func adjusted(used uint64, adjust int64) uint64 {
+	if adjust < 0 {
+		return used - min(used, uint64(-adjust))
+	}
+	return used + uint64(adjust)
+}
+
+// trafficNoticeKey 标识某节点在某周期的流量提醒，后面接阈值 80 或 100。
+func trafficNoticeKey(n NodeView, now time.Time) string {
+	return fmt.Sprintf("traffic:%s:%d:%d:%s:", n.ID, dayKey(periodStart(now, n.Meta.ResetDay)), n.Meta.TrafficLimit, n.Meta.TrafficMode)
+}
+
+// correctTraffic 把本周期已用流量校正为指定的数值，此后的流量继续累加；DELETE 取消校正。
+func (s *Server) correctTraffic(w http.ResponseWriter, r *http.Request, _, user string) {
+	var target *uint64
+	if r.Method == http.MethodPut {
+		var req struct {
+			Used *uint64 `json:"used"` // 字节，按节点的计费方式
+		}
+		if !readJSON(w, r, &req) {
+			return
+		}
+		if req.Used == nil || *req.Used > store.MaxTraffic {
+			fail(w, http.StatusBadRequest, "used 应为已用流量的字节数")
+			return
+		}
+		target = req.Used
+	}
+	s.saveTraffic()
+	if err := s.refreshUsage(); err != nil {
+		s.internal(w, err)
+		return
+	}
+	nodes, _ := s.hub.snapshot()
+	i := slices.IndexFunc(nodes, func(n NodeView) bool { return n.ID == r.PathValue("id") })
+	if i < 0 {
+		fail(w, http.StatusNotFound, "节点不存在")
+		return
+	}
+	n := nodes[i]
+	now := s.Now()
+	measured := trafficUsed(n.Meta.TrafficMode, store.Traffic{Rx: n.TrafficRx, Tx: n.TrafficTx})
+	used := measured
+	var adjust *store.TrafficAdjust
+	if target != nil {
+		used = *target
+		adjust = &store.TrafficAdjust{Period: dayKey(periodStart(now, n.Meta.ResetDay)), Mode: n.Meta.TrafficMode, Bytes: int64(used) - int64(measured)}
+	}
+	var reset []string
+	for _, percent := range []uint64{80, 100} {
+		if float64(used) < float64(n.Meta.TrafficLimit)*float64(percent)/100 {
+			reset = append(reset, trafficNoticeKey(n, now)+strconv.FormatUint(percent, 10))
+		}
+	}
+	if err := s.Store.SetTrafficAdjust(n.ID, adjust, reset); err != nil {
+		s.nodeError(w, err)
+		return
+	}
+	if err := s.refreshUsage(); err != nil {
+		s.internal(w, err)
+		return
+	}
+	action := "校正"
+	if target == nil {
+		action = "取消校正"
+	}
+	s.audit(r, user, action+"节点“"+n.Name+"”的本周期流量："+formatBytes(n.TrafficUsed)+" → "+formatBytes(used))
+	w.WriteHeader(http.StatusNoContent)
 }
 
 type dayTraffic struct {

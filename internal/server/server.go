@@ -121,6 +121,8 @@ func New(cfg Config) (*Server, error) {
 	mux.HandleFunc("GET /api/v1/nodes/{id}/metrics", s.allow(scopeMetricsRead, s.nodeHistory))
 	mux.HandleFunc("GET /api/v1/nodes/{id}/latency", s.allow(scopeMetricsRead, s.nodeLatency))
 	mux.HandleFunc("GET /api/v1/nodes/{id}/traffic", s.allow(scopeMetricsRead, s.nodeTraffic))
+	mux.HandleFunc("PUT /api/v1/nodes/{id}/traffic-correction", s.allow(scopeNodesWrite, s.correctTraffic))
+	mux.HandleFunc("DELETE /api/v1/nodes/{id}/traffic-correction", s.allow(scopeNodesWrite, s.correctTraffic))
 	mux.HandleFunc("GET /api/v1/probes", s.admin(s.listProbes))
 	mux.HandleFunc("POST /api/v1/probes", s.admin(s.createProbe))
 	mux.HandleFunc("PUT /api/v1/probes/{id}", s.admin(s.updateProbe))

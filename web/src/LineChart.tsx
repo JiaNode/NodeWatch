@@ -31,7 +31,7 @@ interface Props {
 const HEIGHT = 190;
 /** 刻度同时写日期和时间的范围：两到五天只写日期会重复。 */
 const dated = (span: number) => span > 1.5 * 86400 && span < 5 * 86400;
-const M = { top: 8, right: 10, bottom: 22, left: 58 };
+const M = { top: 8, right: 10, bottom: 22, left: 62 };
 
 export function niceMax(value: number, binary: boolean): number {
   if (value <= 0) return binary ? 1024 : 1;

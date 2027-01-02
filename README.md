@@ -73,7 +73,8 @@ make test      # go vet + go test -race
 | 命令 | 参数 |
 |---|---|
 | `enroll` | `-server URL`、`-code CODE`、`-config FILE`、`-allow-http` |
-| `run` | `-config FILE`、`-gpu`、`-no-probe`、`-allow-private-probe` |
+| `run` | `-config FILE`、`-nic 网卡`、`-gpu`、`-no-probe`、`-allow-private-probe` |
+| `nics` | 列出本机网卡、累计流量，以及默认是否统计 |
 | `version` | 显示版本 |
 
 `-config` 是凭证文件，默认在用户配置目录下的 `nodewatch/agent.json`。
@@ -206,6 +207,25 @@ sudo runuser -u nodewatch-server -- /usr/local/bin/nodewatch-server disable-2fa 
 - “天”和重置日按面板所在机器的时区计算。需要改时，在 `server.env` 中加入 `TZ=Asia/Shanghai`。
 - 重置日超过当月天数时，取当月最后一天。
 
+**校正已用流量**：中途安装，或与服务商的数字对不上时，在“详情 → 流量”中点“校正已用流量”，填入服务商后台现在显示的数值，之后的流量继续累加。校正影响本周期用量、流量提醒和公开状态页，不改动每日流量图；下次重置、修改重置日或计费方式后失效。
+
+**指定统计的网卡**：默认统计所有物理网卡，排除容器、VPN 等虚拟网卡。有内网网卡、只想统计公网流量时，先在节点上查看网卡名：
+
+```bash
+nodewatch-agent nics
+```
+
+再运行 `sudo systemctl edit nodewatch-agent`，加入下面的内容（多块网卡用逗号分隔），然后执行 `sudo systemctl restart nodewatch-agent`：
+
+```ini
+[Service]
+Environment=NODEWATCH_NIC=eth0
+```
+
+- 不用 systemd 时，用 `run -nic eth0` 指定。这项设置只能在节点上改，面板无法修改。
+- 更换网卡后，从更换时开始按新网卡累计，已有的流量不变。需要时可再校正一次。
+- 指定的网卡有任何一块不存在时，网速显示为 0，流量停止累计，日志里会列出现有的网卡名。“详情 → 系统”中也有提示。
+
 每日流量在“详情 → 流量”中查看，保留约 400 天。“详情 → 系统”显示内核、虚拟化、交换分区、连接来源 IP、CPU 温度、连接数、进程数等信息。取不到的项目显示为“—”，接口中为 `null`：
 
 | 项目 | Linux | Windows | macOS |
@@ -213,6 +233,9 @@ sudo runuser -u nodewatch-server -- /usr/local/bin/nodewatch-server disable-2fa 
 | CPU 温度 | 有传感器时（虚拟机通常没有） | 无 | 无 |
 | TCP / UDP 连接数 | 有，为正在使用的套接字数 | 有 | 无 |
 | 进程数 | 有 | 有 | 有 |
+| 磁盘读写速度 | 有，为所有物理硬盘之和 | 有 | 有 |
+
+磁盘读写速度和连接数还有历史图表，需要 0.6 或更新的 agent（连接数的历史只需升级面板）。没有数据的图表不会显示。
 
 Linux 上的进程数需要 systemd 配置中的 `ProtectProc=noaccess`。从 0.3 之前的版本升级时，除了替换程序，还要重新安装 `deploy/nodewatch-agent.service` 并执行 `sudo systemctl daemon-reload`，否则进程数为 `null`。
 
@@ -301,7 +324,7 @@ ExecStart=/usr/local/bin/nodewatch-agent run -config /var/lib/nodewatch-agent/ag
 
 | 开关 | 公开的内容 |
 |---|---|
-| 性能图表 | CPU、内存、磁盘、网速和负载的历史，最长 90 天（接口数据含内存和磁盘总量） |
+| 性能图表 | CPU、内存、磁盘、网速和负载的历史，最长 90 天（接口数据含内存和磁盘总量）。不含连接数和磁盘读写 |
 | 延迟图表 | 延迟和丢包的历史，以及监测目标的名称 |
 | 流量统计 | 每日流量、本周期用量和上限 |
 | 系统、地区和标签 | 操作系统、CPU 核心数、地区和标签 |
@@ -313,7 +336,7 @@ ExecStart=/usr/local/bin/nodewatch-agent run -config /var/lib/nodewatch-agent/ag
 
 ## 通知
 
-可通过 Telegram、Bark、邮件和 Webhook 发送，能同时开启多个。点“通知”设置，支持离线/恢复、资源和延迟超限、网站异常和证书到期、节点到期（前 7 天和前 1 天）和月流量（80% 和 100%）。到期和流量提醒每个阈值每个周期只发一次。
+可通过 Telegram、Bark、邮件和 Webhook 发送，能同时开启多个。点“通知”设置，支持离线/恢复、资源、网络和延迟超限、网站异常和证书到期、节点到期（前 7 天和前 1 天）和月流量（80% 和 100%）。到期和流量提醒每个阈值每个周期只发一次。
 
 ### 离线告警
 
@@ -325,11 +348,12 @@ ExecStart=/usr/local/bin/nodewatch-agent run -config /var/lib/nodewatch-agent/ag
 - 面板自身宕机时无法发出告警，重要场景请另外监控面板的 `/healthz`。
 - Telegram 需要代理时，在 `server.env` 中加入 `HTTPS_PROXY=http://代理地址:端口`。
 
-### 资源和延迟告警
+### 资源、网络和延迟告警
 
-可分别为 CPU、内存、磁盘、延迟和丢包设置阈值（1–100%，延迟为 1–60000 毫秒）和持续时间（1–60 分钟），对所有节点生效。默认全部关闭。
+可分别为 CPU、内存、磁盘、延迟、丢包、连接数、下行网速和上行网速设置阈值和持续时间（1–60 分钟），对所有节点生效。默认全部关闭。
 
-- CPU、内存、磁盘和延迟按每分钟的平均值判断：持续时间内每分钟都达到阈值才通知，每分钟都低于阈值才算恢复。短暂的尖峰不会触发。
+- 连接数是 TCP 与 UDP 之和。网速单位为 Mbps，8 Mbps 约等于每秒 1 MB。
+- 除丢包外，各项都按每分钟的平均值判断：持续时间内每分钟都达到阈值才通知，每分钟都低于阈值才算恢复。短暂的尖峰不会触发。
 - 丢包按持续时间内的平均值判断，降到阈值的一半以下才算恢复。
 - 延迟和丢包对每个监测目标分别判断。目标完全连不上时没有延迟数据，由丢包告警负责，建议两项一起开启。
 - 允许缺少五分之一的数据（例如 10 分钟内缺 2 分钟），再少则不判断，保持原状态。节点离线时也不判断，由离线告警负责。
@@ -376,7 +400,7 @@ ExecStart=/usr/local/bin/nodewatch-agent run -config /var/lib/nodewatch-agent/ag
 
 - `event` 为以下之一：
   - `node.offline`；`node.online`，节点带 `recovered_at`
-  - `node.threshold` 和 `node.threshold_recovered`，节点带 `metric`（`cpu`、`mem`、`disk`、`latency`、`loss`）、`value`（平均值）、`threshold`、`since`，延迟和丢包另有 `target`（目标名称），恢复时另有 `recovered_at`。同一节点有多项变化时会在 `nodes` 中出现多次
+  - `node.threshold` 和 `node.threshold_recovered`，节点带 `metric`（`cpu`、`mem`、`disk`、`latency`、`loss`、`conn`、`rx`、`tx`；网速单位为 Mbps）、`value`（平均值）、`threshold`、`since`，延迟和丢包另有 `target`（目标名称），恢复时另有 `recovered_at`。同一节点有多项变化时会在 `nodes` 中出现多次
   - `node.expiring`，节点带 `expires_on`
   - `node.traffic`，节点带 `traffic_used` 和 `traffic_limit`（字节）
   - `site.down`、`site.up`、`site.cert_expiring`，此时 `nodes` 为空，内容在 `sites` 中：`id`、`name`、`host`，以及 `error`、`down_since`、`recovered_at`、`cert_expires_at` 中的相关项
@@ -408,9 +432,11 @@ Bot Token、Bark 设备 Key、邮箱密码、Webhook 地址和签名密钥在数
 
 以下示例中 `$BASE` 为面板地址（与 `-public-url` 一致），例如 `http://localhost:8090`。响应均为 JSON，出错时为 `{"error": "说明"}`。
 
+在面板的“API → 接口文档”中，可以复制已填好地址和节点 ID 的测试命令，也可以直接在页面上发送只读请求，查看返回结果。
+
 ### 用 API Key 调用（脚本推荐）
 
-在侧栏“API Key”中创建（需输入当前密码）。Key 只显示一次，数据库中只保存哈希，可限制权限、有效期和来源 IP。
+在侧栏“API”中创建（需输入当前密码）。Key 只显示一次，数据库中只保存哈希，可限制权限、有效期和来源 IP。
 
 ```bash
 export BASE=http://localhost:8090
@@ -442,6 +468,12 @@ curl -H "Authorization: Bearer $KEY" "$BASE/api/v1/nodes/NODE_ID/traffic?days=30
 curl -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" -d '{"name":"东京-1"}' "$BASE/api/v1/enroll-codes"
 curl -X PATCH -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" -d '{"name":"新名称"}' "$BASE/api/v1/nodes/NODE_ID"
 curl -X DELETE -H "Authorization: Bearer $KEY" "$BASE/api/v1/nodes/NODE_ID"
+```
+
+校正本周期已用流量，单位为字节（`nodes:write`）；改用 `DELETE` 可取消校正：
+
+```bash
+curl -X PUT -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" -d '{"used":107374182400}' "$BASE/api/v1/nodes/NODE_ID/traffic-correction"
 ```
 
 ### 用会话调用（管理接口）
@@ -490,6 +522,7 @@ curl "$BASE/api/v1/public/status"    # 状态页未开启时返回 404
 | `GET`、`POST /api/v1/sites`，`PUT`、`DELETE /api/v1/sites/{id}` | 管理网站监测，查看结果 | 会话 |
 | `GET`、`PUT /api/v1/alerts`，`POST /api/v1/alerts/test` | 告警设置、记录和测试 | 会话；`PUT` 需再次输入密码 |
 | `PATCH`、`DELETE /api/v1/nodes/{id}` | 修改名称和信息、删除并吊销 | 会话或 `nodes:write` |
+| `PUT`、`DELETE /api/v1/nodes/{id}/traffic-correction` | 校正或取消校正本周期已用流量 | 会话或 `nodes:write` |
 | `POST /api/v1/enroll-codes` | 生成一次性注册码（10 分钟） | 会话或 `nodes:write` |
 | `GET`、`POST /api/v1/api-keys`，`DELETE /api/v1/api-keys/{id}` | 管理 API Key | 会话；创建需再次输入密码 |
 | `GET /api/v1/logs?category=&problems=1&q=&before=&limit=` | 日志，从新到旧；`category` 为 `auth`、`action`、`node`、`system`，`before` 传上一页最后一条的 `id`，`limit` 最多 200 | 会话 |
@@ -515,6 +548,10 @@ API Key 不能管理账号、两步验证、通知、延迟监测目标、状态
 | `sampled_at` | `metrics` 的上报时间，Unix 秒；没有数据时为 0 |
 | `host.cpu_physical_cores` | 物理核心数，0 表示未知 |
 | `metrics.tcp`、`udp`、`processes`、`temp` | 取不到时为 `null`；温度单位为 °C |
+| `metrics.disk_read_total`、`disk_write_total` | 所有物理硬盘自开机以来的读写字节数 |
+| `disk_read_rate`、`disk_write_rate` | 硬盘读写速度，字节每秒；离线、刚上线或旧版 agent 为 `null` |
+| `traffic_used`、`traffic_adjust` | 本周期已用流量（已含校正），以及校正的差额，单位为字节 |
+| `host.nics` | 指定统计的网卡，空表示自动选择 |
 | `latency[].ms`、`loss` | 最近一轮检测的平均延迟（毫秒）和丢包率（%） |
 | `latency[].avg_1h`、`min_1h`、`max_1h`、`loss_1h` | 最近 1 小时的统计，按每分钟的平均值计算，不是单次连接的极值 |
 | `latency[].tail_1h` | 波动：（最大值 − 中位数）÷ 中位数 |

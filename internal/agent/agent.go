@@ -124,6 +124,7 @@ var errRevoked = errors.New("面板拒绝了节点凭证，节点可能已被删
 func Run(ctx context.Context, cred Credentials, opts Options) {
 	p := &prober{Options: opts}
 	c := newCollector()
+	c.nics = opts.NICs
 	if opts.GPU {
 		c.gpu = &gpuReader{}
 		go c.gpu.run(ctx)
@@ -172,7 +173,7 @@ func session(ctx context.Context, cred Credentials, c *collector, p *prober) err
 	defer ws.CloseNow()
 	ws.SetReadLimit(16 << 10)
 
-	if err := send(ctx, ws, protocol.TypeHello, hostInfo()); err != nil {
+	if err := send(ctx, ws, protocol.TypeHello, hostInfo(c.nics)); err != nil {
 		return err
 	}
 	slog.Info("已连接面板", "server", cred.Server)

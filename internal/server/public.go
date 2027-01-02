@@ -177,7 +177,14 @@ func (s *Server) publicHistory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if q, ok := s.publicRange(w, r, id); ok {
-		s.servePublic(w, r, "metrics", q, func() (any, error) { return s.historyData(q) })
+		s.servePublic(w, r, "metrics", q, func() (any, error) {
+			points, err := s.Store.History(q.id, q.from, q.to, q.step, q.base)
+			for i := range points { // 连接数和硬盘读写只在后台显示
+				p := &points[i]
+				p.TCP, p.UDP, p.DiskRead, p.DiskWrite = nil, nil, nil, nil
+			}
+			return historyView(q, points), err
+		})
 	}
 }
 

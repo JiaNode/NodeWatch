@@ -2,12 +2,16 @@ import { type KeyboardEvent, type PointerEvent, useEffect, useRef, useState } fr
 import { api, type HistorySource, type Node, type TrafficHistory } from "./api";
 import { bytes } from "./format";
 import { niceMax } from "./LineChart";
+import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Progress } from "@/components/ui/progress";
 import { cn } from "@/lib/utils";
 import { ChartCard, ChartTip } from "./ChartCard";
 import { ErrorText, errorMessage, Segmented } from "./common";
 import { DataTable } from "./DataTable";
+import { Actions, Field, Modal, useSubmit } from "./form";
 import { usage } from "./Meter";
 
 const MODES = { sum: "上行 + 下行", out: "仅上行", max: "取较大的一项" };
@@ -19,6 +23,7 @@ export function TrafficPanel({ node, table, source = api }: { node: Node; table:
   const [days, setDays] = useState(30);
   const [data, setData] = useState<TrafficHistory | null>(null);
   const [error, setError] = useState("");
+  const [correcting, setCorrecting] = useState(false);
   useEffect(() => {
     let current = true;
     const load = () =>
@@ -49,7 +54,7 @@ export function TrafficPanel({ node, table, source = api }: { node: Node; table:
         <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
           <h2 className="font-semibold">本周期</h2>
           <span className="text-sm text-muted-foreground tabular-nums">
-            {limit > 0 ? `已用 ${used.detail}（${used.percent!.toFixed(0)}%）` : `已用 ${bytes(node.traffic_rx + node.traffic_tx)}，未设置上限`}
+            {limit > 0 ? `已用 ${used.detail}（${used.percent!.toFixed(0)}%）` : `已用 ${bytes(node.traffic_used)}，未设置上限`}
           </span>
         </div>
         {limit > 0 && (
@@ -61,8 +66,18 @@ export function TrafficPanel({ node, table, source = api }: { node: Node; table:
         )}
         <p className="text-sm text-muted-foreground tabular-nums">
           从 {data.period_start} 开始，{data.next_reset} 重置 · ↓ {bytes(node.traffic_rx)} · ↑ {bytes(node.traffic_tx)}
-          {limit > 0 && ` · 计费方式：${MODES[mode]} · 剩余 ${bytes(Math.max(limit - node.traffic_used, 0))}`}
+          {(limit > 0 || mode !== "sum") && ` · 计费方式：${MODES[mode]}`}
+          {limit > 0 && ` · 剩余 ${bytes(Math.max(limit - node.traffic_used, 0))}`}
         </p>
+        {source === api && (
+          <div className="flex flex-wrap items-center gap-3">
+            <Button variant="outline" size="sm" onClick={() => setCorrecting(true)}>校正已用流量</Button>
+            {node.traffic_adjust !== 0 && (
+              <span className="text-sm text-muted-foreground tabular-nums">已校正：比实际统计{node.traffic_adjust > 0 ? "多" : "少"} {bytes(Math.abs(node.traffic_adjust))}，下次重置后失效</span>
+            )}
+          </div>
+        )}
+        {correcting && <Correct node={node} onClose={() => setCorrecting(false)} />}
       </Card>
       <Segmented label="天数" value={days} onChange={setDays} options={[30, 90, 365].map((d) => ({ value: d, label: d === 365 ? "1 年" : `${d} 天` }))} />
       {table ? (
@@ -74,6 +89,52 @@ export function TrafficPanel({ node, table, source = api }: { node: Node; table:
         这 {data.days.length} 天合计：下行 {bytes(total("rx"))}，上行 {bytes(total("tx"))}。日期按面板所在时区划分，约有 1 分钟延迟。
       </p>
     </>
+  );
+}
+
+const GB = 1024 ** 3;
+
+function Correct({ node, onClose }: { node: Node; onClose: () => void }) {
+  const [clearing, setClearing] = useState(false);
+  const [clearError, setClearError] = useState("");
+  const clear = async () => {
+    setClearing(true);
+    try {
+      await api.clearTrafficCorrection(node.id);
+      onClose();
+    } catch (e) {
+      setClearError(errorMessage(e));
+      setClearing(false);
+    }
+  };
+  const { busy, error, submit } = useSubmit(async (form) => {
+    await api.correctTraffic(node.id, Math.round(Number(form.get("used")) * Number(form.get("unit"))));
+    onClose();
+  });
+  return (
+    <Modal title="校正已用流量" description="填写服务商后台现在显示的本周期已用流量，之后的流量在此基础上继续累加。" onClose={onClose}>
+      <form onSubmit={submit} className="grid gap-5">
+        <div className="grid grid-cols-[1fr_6rem] gap-4">
+          <Field label="已用流量" hint={`按“${MODES[node.meta.traffic_mode]}”计算，面板目前显示 ${bytes(node.traffic_used)}`}>
+            <Input name="used" type="number" inputMode="decimal" min={0} step="any" required defaultValue={+(node.traffic_used / GB).toFixed(2)} />
+          </Field>
+          <Field label="单位">
+            <NativeSelect name="unit" defaultValue={GB}>
+              <NativeSelectOption value={GB}>GB</NativeSelectOption>
+              <NativeSelectOption value={GB * 1024}>TB</NativeSelectOption>
+            </NativeSelect>
+          </Field>
+        </div>
+        <p className="text-sm text-muted-foreground">只影响本周期用量和流量提醒，不改动每日流量图。下次重置、修改重置日或计费方式后失效。</p>
+        {error}
+        <ErrorText>{clearError}</ErrorText>
+        <Actions>
+          {node.traffic_adjust !== 0 && <Button variant="outline" type="button" className="mr-auto" disabled={busy || clearing} onClick={clear}>取消校正</Button>}
+          <Button type="button" variant="outline" onClick={onClose}>关闭</Button>
+          <Button disabled={busy || clearing}>保存</Button>
+        </Actions>
+      </form>
+    </Modal>
   );
 }
 

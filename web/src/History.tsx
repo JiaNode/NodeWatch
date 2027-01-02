@@ -17,6 +17,7 @@ export const RANGES = [
 
 const percent = (v: number) => `${v.toFixed(v > 0 && v < 10 ? 1 : 0)}%`;
 const rate = (v: number) => `${bytes(v)}/s`;
+const count = (v: number) => v.toFixed(v > 0 && v < 10 ? 1 : 0);
 const load = (v: number) => v.toFixed(v < 10 ? 2 : 1);
 const ratio = (used: number | null, total: number | null) => (used === null || !total ? null : (used / total) * 100);
 
@@ -97,6 +98,9 @@ export function Performance({ node, range, table, source = api }: { node: Node; 
     );
   const shared = { times: points.map((p) => p.ts), from: data.from, to: data.to, step: data.step, hover, onHover: setHover };
   const m = node.online ? node.metrics : null;
+  // 旧版 agent、部分系统和公开状态页没有这两项，不显示空图
+  const hasDisk = points.some((p) => p.disk_read_rate !== null);
+  const hasConn = points.some((p) => p.tcp !== null || p.udp !== null);
   const now = (v: number | null | undefined, format: (v: number) => string) => (v === null || v === undefined ? undefined : `现在 ${format(v)}`);
   return (
     <>
@@ -104,7 +108,7 @@ export function Performance({ node, range, table, source = api }: { node: Node; 
       <SinceNote since={since} />
       {table ? (
         <DataTable
-          head={["时间", "CPU", "内存", "磁盘", "负载", "下行", "上行"]}
+          head={["时间", "CPU", "内存", "磁盘", "负载", "下行", "上行", ...(hasDisk ? ["磁盘读", "磁盘写"] : []), ...(hasConn ? ["TCP", "UDP"] : [])]}
           rows={points
             .map((p, i) => [
               timeLabel(p.ts, 0, true),
@@ -114,6 +118,8 @@ export function Performance({ node, range, table, source = api }: { node: Node; 
               cell(p.load1, load),
               cell(p.rx_rate, rate),
               cell(p.tx_rate, rate),
+              ...(hasDisk ? [cell(p.disk_read_rate, rate), cell(p.disk_write_rate, rate)] : []),
+              ...(hasConn ? [cell(p.tcp, count), cell(p.udp, count)] : []),
             ])
             .reverse()}
         />
@@ -133,6 +139,31 @@ export function Performance({ node, range, table, source = api }: { node: Node; 
             ]}
           />
           <LineChart {...shared} title="磁盘" note={m ? now(ratio(m.disk_used, m.disk_total), percent) : undefined} max={100} format={percent} series={[{ label: "磁盘", color: 1, values: disk }]} />
+          {hasDisk && (
+            <LineChart
+              {...shared}
+              title="磁盘读写"
+              note={node.disk_read_rate !== null && node.disk_write_rate !== null ? `现在 读 ${rate(node.disk_read_rate)} 写 ${rate(node.disk_write_rate)}` : undefined}
+              binary
+              format={rate}
+              series={[
+                { label: "读取", color: 1, values: points.map((p) => p.disk_read_rate) },
+                { label: "写入", color: 2, values: points.map((p) => p.disk_write_rate) },
+              ]}
+            />
+          )}
+          {hasConn && (
+            <LineChart
+              {...shared}
+              title="连接数"
+              note={typeof m?.tcp === "number" ? `现在 TCP ${m.tcp} UDP ${m.udp ?? "—"}` : undefined}
+              format={count}
+              series={[
+                { label: "TCP", color: 1, values: points.map((p) => p.tcp) },
+                { label: "UDP", color: 2, values: points.map((p) => p.udp) },
+              ]}
+            />
+          )}
           <LineChart {...shared} title="负载（1 分钟）" note={now(m?.load1, load)} format={load} series={[{ label: "负载", color: 1, values: points.map((p) => p.load1) }]} />
         </ChartGrid>
       )}

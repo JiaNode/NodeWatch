@@ -22,6 +22,7 @@ import (
 type collector struct {
 	warned map[string]bool
 	gpu    *gpuReader // nil 表示未开启
+	nics   []string   // 空表示自动选择
 }
 
 func newCollector() *collector {
@@ -41,8 +42,8 @@ func (c *collector) check(item string, err error) bool {
 	return false
 }
 
-func hostInfo() protocol.HostInfo {
-	h := protocol.HostInfo{OS: runtime.GOOS, Arch: runtime.GOARCH, CPUCores: runtime.NumCPU(), AgentVersion: version.Version}
+func hostInfo(nics []string) protocol.HostInfo {
+	h := protocol.HostInfo{NICs: strings.Join(nics, ","), OS: runtime.GOOS, Arch: runtime.GOARCH, CPUCores: runtime.NumCPU(), AgentVersion: version.Version}
 	h.Hostname, _ = os.Hostname()
 	if platform, _, version, err := host.PlatformInformation(); err == nil {
 		h.Platform = strings.TrimSpace(platform + " " + version)
@@ -82,12 +83,11 @@ func (c *collector) sample() protocol.Metrics {
 		m.DiskUsed, m.DiskTotal = v.Used, v.Total
 	}
 	if v, err := net.IOCounters(true); c.check("net", err) {
-		for _, nic := range v {
-			if !virtualNIC(nic.Name) {
-				m.NetRxTotal += nic.BytesRecv
-				m.NetTxTotal += nic.BytesSent
-			}
-		}
+		m.NetRxTotal, m.NetTxTotal, err = sumNICs(v, c.nics)
+		c.check("nic", err)
+	}
+	if read, write, err := diskIO(); c.check("disk_io", err) {
+		m.DiskReadTotal, m.DiskWriteTotal = &read, &write
 	}
 	if v, err := host.Uptime(); c.check("uptime", err) {
 		m.Uptime = v

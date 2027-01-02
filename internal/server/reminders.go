@@ -65,7 +65,7 @@ func (s *Server) checkReminders() error {
 			}
 		}
 		if limit := n.Meta.TrafficLimit; cfg.Traffic && limit > 0 {
-			key := fmt.Sprintf("traffic:%s:%d:%d:%s:", n.ID, dayKey(periodStart(now, n.Meta.ResetDay)), limit, n.Meta.TrafficMode)
+			key := trafficNoticeKey(n, now)
 			m := messageNode{ID: n.ID, Name: n.Name, TrafficUsed: n.TrafficUsed, TrafficLimit: limit}
 			switch ratio := float64(n.TrafficUsed) / float64(limit); {
 			case ratio >= 1:

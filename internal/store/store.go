@@ -97,10 +97,20 @@ func Open(dir string) (*Store, error) {
 		{"sessions", "public_id", "TEXT NOT NULL DEFAULT ''"}, {"sessions", "created_at", "INTEGER NOT NULL DEFAULT 0"}, {"sessions", "last_seen", "INTEGER NOT NULL DEFAULT 0"},
 		{"sessions", "ip", "TEXT NOT NULL DEFAULT ''"}, {"sessions", "user_agent", "TEXT NOT NULL DEFAULT ''"},
 		{"alert_events", "kind", "TEXT NOT NULL DEFAULT 'offline'"}, {"alert_events", "target", "TEXT NOT NULL DEFAULT ''"}, {"alert_events", "target_name", "TEXT NOT NULL DEFAULT ''"},
-		{"alert_events", "value", "REAL NOT NULL DEFAULT 0"}, {"alert_events", "threshold", "REAL NOT NULL DEFAULT 0"}} {
+		{"alert_events", "value", "REAL NOT NULL DEFAULT 0"}, {"alert_events", "threshold", "REAL NOT NULL DEFAULT 0"},
+		{"nodes", "nics", "TEXT NOT NULL DEFAULT ''"}, {"traffic_state", "nics", "TEXT NOT NULL DEFAULT ''"}} {
 		if err := addColumn(db, c[0], c[1], c[2]); err != nil {
 			db.Close()
 			return nil, err
+		}
+	}
+	for _, table := range []string{"metrics_1m", "metrics_15m"} {
+		for _, c := range [][2]string{{"tcp", "REAL"}, {"tcp_n", countColumn}, {"udp", "REAL"}, {"udp_n", countColumn},
+			{"disk_read", "REAL"}, {"disk_write", "REAL"}, {"io_n", countColumn}} {
+			if err := addColumn(db, table, c[0], c[1]); err != nil {
+				db.Close()
+				return nil, err
+			}
 		}
 	}
 	if _, err := db.Exec(alertIndexes + `UPDATE sessions SET public_id = lower(hex(randomblob(12))) WHERE public_id = '';`); err != nil {
@@ -222,7 +232,7 @@ func (s *Store) Enroll(codeHash, nodeID, tokenHash, hostname string, now time.Ti
 
 func (s *Store) Nodes() ([]Node, error) {
 	rows, err := s.db.Query(`SELECT id, name, hostname, os, platform, arch, cpu_model, cpu_cores,
-		cpu_physical, kernel, virt, agent_version, auto_region, auto_region_source, created_at, last_seen, m.value, t.rx, t.tx, t.boot_at
+		cpu_physical, kernel, virt, agent_version, auto_region, auto_region_source, created_at, last_seen, nodes.nics, m.value, t.rx, t.tx, t.boot_at, t.nics
 		FROM nodes LEFT JOIN node_meta m ON m.node_id = id LEFT JOIN traffic_state t ON t.node_id = id`)
 	if err != nil {
 		return nil, err
@@ -233,15 +243,16 @@ func (s *Store) Nodes() ([]Node, error) {
 		var n Node
 		var meta sql.NullString
 		var rx, tx, boot sql.NullInt64
+		var nics sql.NullString
 		if err := rows.Scan(&n.ID, &n.Name, &n.Host.Hostname, &n.Host.OS, &n.Host.Platform, &n.Host.Arch,
-			&n.Host.CPUModel, &n.Host.CPUCores, &n.Host.CPUPhysical, &n.Host.Kernel, &n.Host.Virt, &n.Host.AgentVersion, &n.AutoRegion, &n.AutoRegionSource, &n.CreatedAt, &n.LastSeen, &meta, &rx, &tx, &boot); err != nil {
+			&n.Host.CPUModel, &n.Host.CPUCores, &n.Host.CPUPhysical, &n.Host.Kernel, &n.Host.Virt, &n.Host.AgentVersion, &n.AutoRegion, &n.AutoRegionSource, &n.CreatedAt, &n.LastSeen, &n.Host.NICs, &meta, &rx, &tx, &boot, &nics); err != nil {
 			return nil, err
 		}
 		if n.Meta, err = parseMeta(meta); err != nil {
 			return nil, err
 		}
 		if rx.Valid {
-			n.Counter = &Counter{Rx: uint64(rx.Int64), Tx: uint64(tx.Int64), BootAt: boot.Int64}
+			n.Counter = &Counter{Rx: uint64(rx.Int64), Tx: uint64(tx.Int64), BootAt: boot.Int64, NICs: nics.String}
 		}
 		out = append(out, n)
 	}
@@ -256,8 +267,8 @@ func (s *Store) NodeIDByToken(tokenHash string) (string, error) {
 
 func (s *Store) UpdateHost(id string, h protocol.HostInfo) error {
 	return requireRow(s.db.Exec(`UPDATE nodes SET hostname=?, os=?, platform=?, arch=?, cpu_model=?,
-		cpu_cores=?, cpu_physical=?, kernel=?, virt=?, agent_version=? WHERE id=?`,
-		h.Hostname, h.OS, h.Platform, h.Arch, h.CPUModel, h.CPUCores, h.CPUPhysical, h.Kernel, h.Virt, h.AgentVersion, id))
+		cpu_cores=?, cpu_physical=?, kernel=?, virt=?, agent_version=?, nics=? WHERE id=?`,
+		h.Hostname, h.OS, h.Platform, h.Arch, h.CPUModel, h.CPUCores, h.CPUPhysical, h.Kernel, h.Virt, h.AgentVersion, h.NICs, id))
 }
 
 func (s *Store) SetAutoRegion(id, region, source string) error {

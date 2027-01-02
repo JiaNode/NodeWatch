@@ -130,7 +130,7 @@ func describeAlertChange(a, b alertSettings) string {
 	toggle("到期提醒", a.Expiry, b.Expiry)
 	toggle("流量提醒", a.Traffic, b.Traffic)
 	toggle("网站提醒", a.Sites, b.Sites)
-	for _, kind := range []string{ruleCPU, ruleMem, ruleDisk, ruleLatency, ruleLoss} {
+	for _, kind := range slices.Concat(nodeRules, probeRules) {
 		x, y := a.Rules[kind], b.Rules[kind]
 		toggle(ruleNames[kind]+"告警", x.Enabled, y.Enabled)
 		changed(ruleNames[kind]+"告警条件", x.Threshold != y.Threshold || x.Minutes != y.Minutes)

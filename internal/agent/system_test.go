@@ -40,7 +40,7 @@ func TestSampleSystemCounts(t *testing.T) {
 	if runtime.GOOS == "linux" && (m.TCP == nil || m.UDP == nil) {
 		t.Error("没有取到连接数")
 	}
-	if h := hostInfo(); h.CPUPhysical < 1 || h.CPUPhysical > h.CPUCores {
+	if h := hostInfo(nil); h.CPUPhysical < 1 || h.CPUPhysical > h.CPUCores {
 		t.Errorf("物理核心 %d，逻辑核心 %d", h.CPUPhysical, h.CPUCores)
 	}
 }
