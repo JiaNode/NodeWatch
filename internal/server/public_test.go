@@ -50,7 +50,7 @@ func TestPublicDetails(t *testing.T) {
 	}
 
 	// 状态页未开启时，即使开关打开也不能访问
-	e.want(204, "PUT", "/api/v1/status-page", statusPage{Title: "t", Show: publicShow{true, true, true, true, true}})
+	e.want(204, "PUT", "/api/v1/status-page", statusPage{Title: "t", Show: publicShow{true, true, true, true, true, true, true}})
 	for _, p := range paths {
 		e.want(404, "GET", "/api/v1/public/nodes/"+id+p, nil)
 	}
@@ -82,7 +82,7 @@ func TestPublicDetails(t *testing.T) {
 	check(string(e.want(200, "GET", "/api/v1/public/status", nil)), "PRICE9", "2030-01-02")
 
 	// 全部打开后，未登录也能看到数据，但敏感内容仍不出现
-	put(publicShow{true, true, true, true, true})
+	put(publicShow{true, true, true, true, true, true, true})
 	e.cookie = nil
 	check(string(e.want(200, "GET", "/api/v1/public/status", nil)), id)
 	check(string(e.want(200, "GET", "/api/v1/public/nodes/"+id+paths["latency"], nil)), "目标甲", `"ms":50`)

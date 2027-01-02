@@ -3,9 +3,12 @@ package server
 import (
 	"crypto/sha256"
 	"encoding/base64"
+	"fmt"
 	"net/http"
 	"strings"
 	"unicode/utf8"
+
+	"nodewatch/internal/store"
 )
 
 const statusPageKey = "status_page"
@@ -17,7 +20,12 @@ type publicShow struct {
 	Traffic bool `json:"traffic"` // 流量统计
 	Info    bool `json:"info"`    // 系统、地区和标签
 	Billing bool `json:"billing"` // 到期日和价格
+	Conns   bool `json:"conns"`   // 连接数，与性能图表分开控制
+	DiskIO  bool `json:"disk_io"` // 磁盘读写，与性能图表分开控制
 }
+
+// history 表示至少公开了一项性能历史。
+func (p publicShow) history() bool { return p.Metrics || p.Conns || p.DiskIO }
 
 type statusPage struct {
 	Enabled bool       `json:"enabled"`
@@ -46,10 +54,14 @@ type publicNode struct {
 	TxRate float64  `json:"tx_rate"`
 	Uptime uint64   `json:"uptime"`
 	// 以下各项只在对应的开关打开时才有
-	Latency []publicLatest `json:"latency,omitempty"`
-	Traffic *publicUsage   `json:"traffic,omitempty"`
-	Info    *publicInfo    `json:"info,omitempty"`
-	Billing *publicBilling `json:"billing,omitempty"`
+	Latency       []publicLatest `json:"latency,omitempty"`
+	Traffic       *publicUsage   `json:"traffic,omitempty"`
+	Info          *publicInfo    `json:"info,omitempty"`
+	Billing       *publicBilling `json:"billing,omitempty"`
+	TCP           *int           `json:"tcp,omitempty"`
+	UDP           *int           `json:"udp,omitempty"`
+	DiskReadRate  *float64       `json:"disk_read_rate,omitempty"`
+	DiskWriteRate *float64       `json:"disk_write_rate,omitempty"`
 }
 
 type publicLatest struct {
@@ -120,8 +132,14 @@ func publicView(n NodeView, show publicShow) publicNode {
 	if m := n.Metrics; n.Online && m != nil {
 		p.CPU, p.Mem, p.Disk = m.CPU, percent(m.MemUsed, m.MemTotal), percent(m.DiskUsed, m.DiskTotal)
 		p.RxRate, p.TxRate, p.Uptime = n.RxRate, n.TxRate, m.Uptime
+		if show.Conns {
+			p.TCP, p.UDP = m.TCP, m.UDP
+		}
+		if show.DiskIO {
+			p.DiskReadRate, p.DiskWriteRate = n.DiskReadRate, n.DiskWriteRate
+		}
 	}
-	if show.Metrics || show.Latency || show.Traffic {
+	if show.history() || show.Latency || show.Traffic {
 		p.ID = publicID(n.ID)
 	}
 	if show.Latency {
@@ -172,20 +190,38 @@ func (s *Server) publicTarget(w http.ResponseWriter, r *http.Request, allowed fu
 }
 
 func (s *Server) publicHistory(w http.ResponseWriter, r *http.Request) {
-	id, ok := s.publicTarget(w, r, func(p publicShow) bool { return p.Metrics })
+	var show publicShow
+	id, ok := s.publicTarget(w, r, func(p publicShow) bool { show = p; return p.history() })
 	if !ok {
 		return
 	}
 	if q, ok := s.publicRange(w, r, id); ok {
-		s.servePublic(w, r, "metrics", q, func() (any, error) {
+		// 缓存按公开的内容区分，关闭某一项后不会再返回旧结果
+		kind := fmt.Sprint("metrics", show.Metrics, show.Conns, show.DiskIO)
+		s.servePublic(w, r, kind, q, func() (any, error) {
 			points, err := s.Store.History(q.id, q.from, q.to, q.step, q.base)
-			for i := range points { // 连接数和硬盘读写只在后台显示
-				p := &points[i]
-				p.TCP, p.UDP, p.DiskRead, p.DiskWrite = nil, nil, nil, nil
+			for i, p := range points {
+				points[i] = show.filter(p)
 			}
 			return historyView(q, points), err
 		})
 	}
+}
+
+// filter 只保留允许公开的指标。它逐项复制，以后新增的指标默认不公开。
+func (show publicShow) filter(p store.Point) store.Point {
+	out := store.Point{TS: p.TS}
+	if show.Metrics {
+		out.CPU, out.Load1, out.RxRate, out.TxRate = p.CPU, p.Load1, p.RxRate, p.TxRate
+		out.MemUsed, out.MemTotal, out.DiskUsed, out.DiskTotal = p.MemUsed, p.MemTotal, p.DiskUsed, p.DiskTotal
+	}
+	if show.Conns {
+		out.TCP, out.UDP = p.TCP, p.UDP
+	}
+	if show.DiskIO {
+		out.DiskRead, out.DiskWrite = p.DiskRead, p.DiskWrite
+	}
+	return out
 }
 
 func (s *Server) publicLatency(w http.ResponseWriter, r *http.Request) {
@@ -267,7 +303,7 @@ func (p publicShow) String() string {
 	for _, v := range []struct {
 		on   bool
 		name string
-	}{{p.Metrics, "性能图表"}, {p.Latency, "延迟图表"}, {p.Traffic, "流量统计"}, {p.Info, "系统、地区和标签"}, {p.Billing, "到期日和价格"}} {
+	}{{p.Metrics, "性能图表"}, {p.Conns, "连接数"}, {p.DiskIO, "磁盘读写"}, {p.Latency, "延迟图表"}, {p.Traffic, "流量统计"}, {p.Info, "系统、地区和标签"}, {p.Billing, "到期日和价格"}} {
 		if v.on {
 			names = append(names, v.name)
 		}

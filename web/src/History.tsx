@@ -98,26 +98,25 @@ export function Performance({ node, range, table, source = api }: { node: Node; 
     );
   const shared = { times: points.map((p) => p.ts), from: data.from, to: data.to, step: data.step, hover, onHover: setHover };
   const m = node.online ? node.metrics : null;
-  // 旧版 agent、部分系统和公开状态页没有这两项，不显示空图
+  // 旧版 agent、部分系统没有某些项，公开状态页也可能没有公开，不显示空图
+  const hasCore = points.some((p) => p.cpu !== null || p.mem_used !== null || p.disk_used !== null || p.rx_rate !== null || p.load1 !== null);
   const hasDisk = points.some((p) => p.disk_read_rate !== null);
   const hasConn = points.some((p) => p.tcp !== null || p.udp !== null);
   const now = (v: number | null | undefined, format: (v: number) => string) => (v === null || v === undefined ? undefined : `现在 ${format(v)}`);
+  if (!hasCore && !hasDisk && !hasConn) return <Empty title="这段时间没有可显示的数据">节点的系统或 agent 版本可能不支持采集这些项目。</Empty>;
   return (
     <>
       <ErrorText>{error}</ErrorText>
       <SinceNote since={since} />
       {table ? (
         <DataTable
-          head={["时间", "CPU", "内存", "磁盘", "负载", "下行", "上行", ...(hasDisk ? ["磁盘读", "磁盘写"] : []), ...(hasConn ? ["TCP", "UDP"] : [])]}
+          head={["时间", ...(hasCore ? ["CPU", "内存", "磁盘", "负载", "下行", "上行"] : []), ...(hasDisk ? ["磁盘读", "磁盘写"] : []), ...(hasConn ? ["TCP", "UDP"] : [])]}
           rows={points
             .map((p, i) => [
               timeLabel(p.ts, 0, true),
-              cell(p.cpu, percent),
-              cell(mem[i], percent),
-              cell(disk[i], percent),
-              cell(p.load1, load),
-              cell(p.rx_rate, rate),
-              cell(p.tx_rate, rate),
+              ...(hasCore
+                ? [cell(p.cpu, percent), cell(mem[i], percent), cell(disk[i], percent), cell(p.load1, load), cell(p.rx_rate, rate), cell(p.tx_rate, rate)]
+                : []),
               ...(hasDisk ? [cell(p.disk_read_rate, rate), cell(p.disk_write_rate, rate)] : []),
               ...(hasConn ? [cell(p.tcp, count), cell(p.udp, count)] : []),
             ])
@@ -125,20 +124,24 @@ export function Performance({ node, range, table, source = api }: { node: Node; 
         />
       ) : (
         <ChartGrid stale={loading}>
-          <LineChart {...shared} title="CPU" note={now(m?.cpu, percent)} max={100} format={percent} series={[{ label: "CPU", color: 1, values: points.map((p) => p.cpu) }]} />
-          <LineChart {...shared} title="内存" note={m ? now(ratio(m.mem_used, m.mem_total), percent) : undefined} max={100} format={percent} series={[{ label: "内存", color: 1, values: mem }]} />
-          <LineChart
-            {...shared}
-            title="网速"
-            note={m ? `现在 ↓ ${rate(node.rx_rate)} ↑ ${rate(node.tx_rate)}` : undefined}
-            binary
-            format={rate}
-            series={[
-              { label: "下行", color: 1, values: points.map((p) => p.rx_rate) },
-              { label: "上行", color: 2, values: points.map((p) => p.tx_rate) },
-            ]}
-          />
-          <LineChart {...shared} title="磁盘" note={m ? now(ratio(m.disk_used, m.disk_total), percent) : undefined} max={100} format={percent} series={[{ label: "磁盘", color: 1, values: disk }]} />
+          {hasCore && (
+            <>
+              <LineChart {...shared} title="CPU" note={now(m?.cpu, percent)} max={100} format={percent} series={[{ label: "CPU", color: 1, values: points.map((p) => p.cpu) }]} />
+              <LineChart {...shared} title="内存" note={m ? now(ratio(m.mem_used, m.mem_total), percent) : undefined} max={100} format={percent} series={[{ label: "内存", color: 1, values: mem }]} />
+              <LineChart
+                {...shared}
+                title="网速"
+                note={m ? `现在 ↓ ${rate(node.rx_rate)} ↑ ${rate(node.tx_rate)}` : undefined}
+                binary
+                format={rate}
+                series={[
+                  { label: "下行", color: 1, values: points.map((p) => p.rx_rate) },
+                  { label: "上行", color: 2, values: points.map((p) => p.tx_rate) },
+                ]}
+              />
+              <LineChart {...shared} title="磁盘" note={m ? now(ratio(m.disk_used, m.disk_total), percent) : undefined} max={100} format={percent} series={[{ label: "磁盘", color: 1, values: disk }]} />
+            </>
+          )}
           {hasDisk && (
             <LineChart
               {...shared}
@@ -164,7 +167,7 @@ export function Performance({ node, range, table, source = api }: { node: Node; 
               ]}
             />
           )}
-          <LineChart {...shared} title="负载（1 分钟）" note={now(m?.load1, load)} format={load} series={[{ label: "负载", color: 1, values: points.map((p) => p.load1) }]} />
+          {hasCore && <LineChart {...shared} title="负载（1 分钟）" note={now(m?.load1, load)} format={load} series={[{ label: "负载", color: 1, values: points.map((p) => p.load1) }]} />}
         </ChartGrid>
       )}
       <p className="text-xs text-muted-foreground">每个点是 {stepLabel(data.step)}的平均值，短暂的峰值会被平滑。断开处没有数据，通常是节点离线。</p>

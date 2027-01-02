@@ -129,6 +129,8 @@ export interface PublicShow {
   traffic: boolean;
   info: boolean;
   billing: boolean;
+  conns: boolean;
+  disk_io: boolean;
 }
 
 export interface PublicNode {
@@ -147,6 +149,10 @@ export interface PublicNode {
   latency?: Pick<Latency, "probe_id" | "name" | "ms" | "loss">[];
   traffic?: { rx: number; tx: number; used: number; limit: number; mode: NodeMeta["traffic_mode"] };
   info?: { os: string; cpu_cores: number; region: string; region_source: Node["region_source"]; tags: string[] };
+  tcp?: number;
+  udp?: number;
+  disk_read_rate?: number;
+  disk_write_rate?: number;
   billing?: { expires_on: string; price: string; auto_renewal: boolean };
 }
 

@@ -97,10 +97,23 @@ func TestConnectionsAndDiskHistory(t *testing.T) {
 		t.Fatalf("没有数据应为 null：%+v", p)
 	}
 	e.want(204, "PATCH", "/api/v1/nodes/"+n.NodeID, meta(func(m *store.NodeMeta) { m.Public = true }))
-	e.want(204, "PUT", "/api/v1/status-page", statusPage{Enabled: true, Title: "t", Show: publicShow{Metrics: true}})
-	if p = points("/api/v1/public/nodes/" + publicID(n.NodeID))[0]; p.TCP != nil || p.UDP != nil || p.DiskRead != nil || p.DiskWrite != nil {
-		t.Fatalf("公开接口不应包含：%+v", p)
+	public := "/api/v1/public/nodes/" + publicID(n.NodeID)
+	// 三个开关互不影响；连续切换时也不能返回缓存里的旧结果
+	for _, show := range []publicShow{{Metrics: true}, {Conns: true}, {DiskIO: true}, {Metrics: true, Conns: true, DiskIO: true}, {Metrics: true}} {
+		e.want(204, "PUT", "/api/v1/status-page", statusPage{Enabled: true, Title: "t", Show: show})
+		p := points(public)[0]
+		if (p.RxRate != nil) != show.Metrics || (p.TCP != nil) != show.Conns || (p.UDP != nil) != show.Conns ||
+			(p.DiskRead != nil) != show.DiskIO || (p.DiskWrite != nil) != show.DiskIO {
+			t.Fatalf("开关 %+v，历史 %+v", show, p)
+		}
+		var page struct{ Nodes []publicNode }
+		json.Unmarshal(e.want(200, "GET", "/api/v1/public/status", nil), &page)
+		if v := page.Nodes[0]; (v.TCP != nil) != show.Conns || (v.DiskReadRate != nil) != show.DiskIO {
+			t.Fatalf("开关 %+v，实时 %+v", show, v)
+		}
 	}
+	e.want(204, "PUT", "/api/v1/status-page", statusPage{Enabled: true, Title: "t"})
+	e.want(404, "GET", public+query, nil)
 }
 
 func TestConnectionAndBandwidthAlerts(t *testing.T) {

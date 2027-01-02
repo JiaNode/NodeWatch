@@ -29,7 +29,7 @@ function toNode(n: PublicNode): Node {
       ? {
           cpu: n.cpu, load1: null, load5: null, load15: null, swap_used: 0, swap_total: 0,
           mem_used: mem.used, mem_total: mem.total, disk_used: disk.used, disk_total: disk.total,
-          net_rx_total: 0, net_tx_total: 0, uptime: n.uptime, tcp: null, udp: null, processes: null, temp: null, gpus: null,
+          net_rx_total: 0, net_tx_total: 0, uptime: n.uptime, tcp: n.tcp ?? null, udp: n.udp ?? null, processes: null, temp: null, gpus: null,
         }
       : null,
     sampled_at: 0,
@@ -37,8 +37,8 @@ function toNode(n: PublicNode): Node {
     latency: (n.latency ?? []).map((l) => ({ ...l, error: "", avg_1h: null, min_1h: null, max_1h: null, tail_1h: null, loss_1h: null })),
     rx_rate: n.rx_rate,
     tx_rate: n.tx_rate,
-    disk_read_rate: null,
-    disk_write_rate: null,
+    disk_read_rate: n.disk_read_rate ?? null,
+    disk_write_rate: n.disk_write_rate ?? null,
     meta: {
       group: n.group, note: "", public_note: n.note, region: "", tags: n.info?.tags ?? [], price: n.billing?.price ?? "", price_amount: 0, currency: "",
       cycle_days: 0, auto_renewal: n.billing?.auto_renewal ?? false, expires_on: n.billing?.expires_on ?? "", sort: 0, public: true,
@@ -183,7 +183,7 @@ export function StatusPage() {
 
 function PublicDetail({ data, node, failed }: { data: PublicStatus; node: PublicNode | undefined; failed: boolean }) {
   const { show } = data;
-  const all: [boolean, NodeTab][] = [[show.metrics, "performance"], [show.latency, "latency"], [show.traffic, "traffic"]];
+  const all: [boolean, NodeTab][] = [[show.metrics || show.conns || show.disk_io, "performance"], [show.latency, "latency"], [show.traffic, "traffic"]];
   const tabs = all.filter(([on]) => on).map(([, tab]) => tab);
   return (
     <main className="mx-auto grid max-w-6xl grid-cols-1 gap-6 p-4 py-8 md:p-8">
@@ -217,6 +217,8 @@ function PublicDetail({ data, node, failed }: { data: PublicStatus; node: Public
 
 const SHOW: [keyof PublicShow, string, string][] = [
   ["metrics", "性能图表", "CPU、内存、磁盘、网速和负载的历史，最长 90 天"],
+  ["conns", "连接数图表", "TCP 和 UDP 连接数的历史。只有数量，不含连接的地址"],
+  ["disk_io", "磁盘读写图表", "磁盘读写速度的历史，需要 0.6 或更新的 agent"],
   ["latency", "延迟图表", "延迟和丢包的历史。目标名称会公开，地址和端口不会"],
   ["traffic", "流量统计", "每日流量、本周期用量和上限"],
   ["info", "系统、地区和标签", "操作系统、CPU 核心数、地区和标签"],
