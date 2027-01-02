@@ -20,7 +20,7 @@ func TestPublicDetails(t *testing.T) {
 	}))
 	e.want(204, "POST", "/api/v1/probes", probe("目标甲", "secret-target.example.com", 4433))
 	ws, _ := e.dialAgent(pub.Token)
-	e.send(ws, protocol.TypeHello, protocol.HostInfo{Hostname: "SECRETHOST", OS: "linux", Platform: "OS7", Kernel: "SECRETKERNEL", CPUModel: "SECRETCPU"})
+	e.send(ws, protocol.TypeHello, protocol.HostInfo{Hostname: "SECRETHOST", OS: "linux", Platform: "OS7", Kernel: "SECRETKERNEL", CPUModel: "CPU9", Arch: "ARCH8", Virt: "VIRT7"})
 	e.eventually("上线", func() bool { return e.node(pub.NodeID).Host.Platform == "OS7" })
 	for _, id := range []string{pub.NodeID, hidden.NodeID} {
 		e.feed(e.srv, 1, id, 42, 1, ms(50), 1)
@@ -50,7 +50,7 @@ func TestPublicDetails(t *testing.T) {
 	}
 
 	// 状态页未开启时，即使开关打开也不能访问
-	e.want(204, "PUT", "/api/v1/status-page", statusPage{Title: "t", Show: publicShow{true, true, true, true, true, true, true}})
+	e.want(204, "PUT", "/api/v1/status-page", statusPage{Title: "t", Show: publicShow{true, true, true, true, true, true, true, true}})
 	for _, p := range paths {
 		e.want(404, "GET", "/api/v1/public/nodes/"+id+p, nil)
 	}
@@ -59,7 +59,7 @@ func TestPublicDetails(t *testing.T) {
 	put(publicShow{})
 	body := string(e.want(200, "GET", "/api/v1/public/status", nil))
 	check(body, "公开节点")
-	for _, s := range []string{"PRICE9", "2030-01-02", "TAG1", "OS7", "JP", "目标甲", id} {
+	for _, s := range []string{"PRICE9", "2030-01-02", "TAG1", "OS7", "JP", "目标甲", "CPU9", "ARCH8", "VIRT7", "hardware\":{", id} {
 		if strings.Contains(body, s) {
 			t.Fatalf("开关关闭时公开了 %s：%s", s, body)
 		}
@@ -78,11 +78,27 @@ func TestPublicDetails(t *testing.T) {
 	}
 	put(publicShow{Info: true})
 	check(string(e.want(200, "GET", "/api/v1/public/status", nil)), "OS7", "JP", "TAG1")
+	put(publicShow{Hardware: true})
+	// 在线：有实时用量
+	processes := 88
+	e.send(ws, protocol.TypeMetrics, protocol.Metrics{MemUsed: 11, MemTotal: 22, DiskUsed: 33, DiskTotal: 44, SwapUsed: 55, SwapTotal: 66, Processes: &processes})
+	e.eventually("硬件用量", func() bool {
+		return strings.Contains(string(e.want(200, "GET", "/api/v1/public/status", nil)), `"hardware":{"cpu_model":"CPU9","arch":"ARCH8","virt":"VIRT7",`+
+			`"mem_used":11,"mem_total":22,"disk_used":33,"disk_total":44,"swap_used":55,"swap_total":66,"processes":88}`)
+	})
+	body = string(e.want(200, "GET", "/api/v1/public/status", nil))
+	check(body, id)
+	if strings.Contains(body, "OS7") || strings.Contains(body, "127.0.0.1") {
+		t.Fatalf("硬件详情公开了其他内容：%s", body)
+	}
+	for _, p := range paths { // 只打开硬件详情时没有历史数据
+		e.want(404, "GET", "/api/v1/public/nodes/"+id+p, nil)
+	}
 	put(publicShow{Billing: true})
 	check(string(e.want(200, "GET", "/api/v1/public/status", nil)), "PRICE9", "2030-01-02")
 
 	// 全部打开后，未登录也能看到数据，但敏感内容仍不出现
-	put(publicShow{true, true, true, true, true, true, true})
+	put(publicShow{true, true, true, true, true, true, true, true})
 	e.cookie = nil
 	check(string(e.want(200, "GET", "/api/v1/public/status", nil)), id)
 	check(string(e.want(200, "GET", "/api/v1/public/nodes/"+id+paths["latency"], nil)), "目标甲", `"ms":50`)

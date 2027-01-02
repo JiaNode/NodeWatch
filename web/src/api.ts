@@ -131,10 +131,26 @@ export interface PublicShow {
   billing: boolean;
   conns: boolean;
   disk_io: boolean;
+  hardware: boolean;
+}
+
+/** 硬件详情，不含内核版本；节点离线时用量为 null。 */
+export interface PublicHardware {
+  cpu_model: string;
+  arch: string;
+  virt: string;
+  mem_used: number | null;
+  mem_total: number | null;
+  disk_used: number | null;
+  disk_total: number | null;
+  swap_used: number | null;
+  /** 0 表示没有启用。 */
+  swap_total: number | null;
+  processes: number | null;
 }
 
 export interface PublicNode {
-  /** 只用于公开接口，不是真实的节点 ID；没有可查看的图表时省略。 */
+  /** 只用于公开接口，不是真实的节点 ID；没有可查看的详情时省略。 */
   id?: string;
   name: string;
   group: string;
@@ -149,6 +165,7 @@ export interface PublicNode {
   latency?: Pick<Latency, "probe_id" | "name" | "ms" | "loss">[];
   traffic?: { rx: number; tx: number; used: number; limit: number; mode: NodeMeta["traffic_mode"] };
   info?: { os: string; cpu_cores: number; region: string; region_source: Node["region_source"]; tags: string[] };
+  hardware?: PublicHardware;
   tcp?: number;
   udp?: number;
   disk_read_rate?: number;

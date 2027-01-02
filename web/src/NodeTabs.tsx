@@ -1,5 +1,5 @@
 import { ChartLineIcon, TableIcon } from "lucide-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -11,11 +11,11 @@ import { LatencyPanel, type LatencyMode } from "./Latency";
 import { System } from "./NodeSystem";
 import { TrafficPanel } from "./Traffic";
 
-const LABELS = { performance: "性能", latency: "延迟", traffic: "流量", system: "系统" };
+const LABELS = { performance: "性能", latency: "延迟", traffic: "流量", system: "系统", hardware: "硬件" };
 export type NodeTab = keyof typeof LABELS;
 
-/** 节点的历史图表，后台和公开状态页共用；tabs 决定显示哪些标签页。 */
-export function NodeTabs({ node, tabs, source }: { node: Node; tabs: NodeTab[]; source: HistorySource }) {
+/** 节点详情，后台和公开状态页共用；tabs 决定显示哪些标签页，hardware 是公开页的硬件详情。 */
+export function NodeTabs({ node, tabs, source, hardware }: { node: Node; tabs: NodeTab[]; source: HistorySource; hardware?: ReactNode }) {
   const [chosen, setChosen] = useState<NodeTab | null>(null);
   const [range, setRange] = useState<number>(86400);
   const [table, setTable] = useState(false);
@@ -45,7 +45,7 @@ export function NodeTabs({ node, tabs, source }: { node: Node; tabs: NodeTab[]; 
               {RANGES.map(([label, secs]) => <NativeSelectOption key={secs} value={secs}>最近 {label}</NativeSelectOption>)}
             </NativeSelect>
           )}
-          {tab !== "system" && (
+          {tab !== "system" && tab !== "hardware" && (
             <Button variant="outline" onClick={() => setTable(!table)}>
               {table ? <ChartLineIcon /> : <TableIcon />}
               {table ? "看图表" : "看表格"}
@@ -57,6 +57,7 @@ export function NodeTabs({ node, tabs, source }: { node: Node; tabs: NodeTab[]; 
       <TabsContent value="latency" className="grid gap-4"><LatencyPanel node={node} range={range} table={table} mode={mode} source={source} /></TabsContent>
       <TabsContent value="traffic" className="grid gap-4 justify-items-start *:w-full *:[[role=group]]:w-fit"><TrafficPanel node={node} table={table} source={source} /></TabsContent>
       <TabsContent value="system"><System node={node} /></TabsContent>
+      <TabsContent value="hardware">{hardware}</TabsContent>
     </Tabs>
   );
 }

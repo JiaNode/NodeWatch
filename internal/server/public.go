@@ -15,13 +15,14 @@ const statusPageKey = "status_page"
 
 // publicShow 决定除基本状态外还公开哪些内容，对所有公开的节点生效，默认全部关闭。
 type publicShow struct {
-	Metrics bool `json:"metrics"` // 性能历史图表
-	Latency bool `json:"latency"` // 延迟历史图表，只含目标名称
-	Traffic bool `json:"traffic"` // 流量统计
-	Info    bool `json:"info"`    // 系统、地区和标签
-	Billing bool `json:"billing"` // 到期日和价格
-	Conns   bool `json:"conns"`   // 连接数，与性能图表分开控制
-	DiskIO  bool `json:"disk_io"` // 磁盘读写，与性能图表分开控制
+	Metrics  bool `json:"metrics"`  // 性能历史图表
+	Latency  bool `json:"latency"`  // 延迟历史图表，只含目标名称
+	Traffic  bool `json:"traffic"`  // 流量统计
+	Info     bool `json:"info"`     // 系统、地区和标签
+	Billing  bool `json:"billing"`  // 到期日和价格
+	Conns    bool `json:"conns"`    // 连接数，与性能图表分开控制
+	DiskIO   bool `json:"disk_io"`  // 磁盘读写，与性能图表分开控制
+	Hardware bool `json:"hardware"` // 硬件详情，不含内核版本
 }
 
 // history 表示至少公开了一项性能历史。
@@ -42,7 +43,7 @@ func (s *Server) statusPage() (statusPage, error) {
 // publicNode 是公开状态页的数据。它特意不复用 NodeView：
 // 以后给 NodeView 加字段时，不会意外公开主机名、备注、价格等信息。
 type publicNode struct {
-	ID     string   `json:"id,omitempty"` // 只用于公开接口，不是真实的节点 ID；没有可查看的图表时为空
+	ID     string   `json:"id,omitempty"` // 只用于公开接口，不是真实的节点 ID；没有可查看的详情时为空
 	Name   string   `json:"name"`
 	Group  string   `json:"group"`
 	Note   string   `json:"note"` // 只含公开备注
@@ -54,14 +55,15 @@ type publicNode struct {
 	TxRate float64  `json:"tx_rate"`
 	Uptime uint64   `json:"uptime"`
 	// 以下各项只在对应的开关打开时才有
-	Latency       []publicLatest `json:"latency,omitempty"`
-	Traffic       *publicUsage   `json:"traffic,omitempty"`
-	Info          *publicInfo    `json:"info,omitempty"`
-	Billing       *publicBilling `json:"billing,omitempty"`
-	TCP           *int           `json:"tcp,omitempty"`
-	UDP           *int           `json:"udp,omitempty"`
-	DiskReadRate  *float64       `json:"disk_read_rate,omitempty"`
-	DiskWriteRate *float64       `json:"disk_write_rate,omitempty"`
+	Latency       []publicLatest  `json:"latency,omitempty"`
+	Traffic       *publicUsage    `json:"traffic,omitempty"`
+	Info          *publicInfo     `json:"info,omitempty"`
+	Billing       *publicBilling  `json:"billing,omitempty"`
+	Hardware      *publicHardware `json:"hardware,omitempty"`
+	TCP           *int            `json:"tcp,omitempty"`
+	UDP           *int            `json:"udp,omitempty"`
+	DiskReadRate  *float64        `json:"disk_read_rate,omitempty"`
+	DiskWriteRate *float64        `json:"disk_write_rate,omitempty"`
 }
 
 type publicLatest struct {
@@ -85,6 +87,20 @@ type publicInfo struct {
 	Region       string   `json:"region"`
 	RegionSource string   `json:"region_source"` // 使用地区数据库时页面需要注明来源
 	Tags         []string `json:"tags"`
+}
+
+// publicHardware 特意不含内核版本：它可以直接对照已知漏洞。用量只在节点在线时才有，否则为 null。
+type publicHardware struct {
+	CPUModel  string  `json:"cpu_model"`
+	Arch      string  `json:"arch"`
+	Virt      string  `json:"virt"`
+	MemUsed   *uint64 `json:"mem_used"`
+	MemTotal  *uint64 `json:"mem_total"`
+	DiskUsed  *uint64 `json:"disk_used"`
+	DiskTotal *uint64 `json:"disk_total"`
+	SwapUsed  *uint64 `json:"swap_used"`
+	SwapTotal *uint64 `json:"swap_total"` // 0 表示没有启用
+	Processes *int    `json:"processes"`
 }
 
 type publicBilling struct {
@@ -139,7 +155,7 @@ func publicView(n NodeView, show publicShow) publicNode {
 			p.DiskReadRate, p.DiskWriteRate = n.DiskReadRate, n.DiskWriteRate
 		}
 	}
-	if show.history() || show.Latency || show.Traffic {
+	if show.history() || show.Latency || show.Traffic || show.Hardware {
 		p.ID = publicID(n.ID)
 	}
 	if show.Latency {
@@ -157,6 +173,14 @@ func publicView(n NodeView, show publicShow) publicNode {
 			os = n.Host.OS
 		}
 		p.Info = &publicInfo{os, n.Host.CPUCores, n.Region, n.RegionSource, append([]string{}, n.Meta.Tags...)}
+	}
+	if show.Hardware {
+		h := &publicHardware{CPUModel: n.Host.CPUModel, Arch: n.Host.Arch, Virt: n.Host.Virt}
+		if m := n.Metrics; n.Online && m != nil {
+			h.MemUsed, h.MemTotal, h.DiskUsed, h.DiskTotal = &m.MemUsed, &m.MemTotal, &m.DiskUsed, &m.DiskTotal
+			h.SwapUsed, h.SwapTotal, h.Processes = &m.SwapUsed, &m.SwapTotal, m.Processes
+		}
+		p.Hardware = h
 	}
 	if show.Billing {
 		p.Billing = &publicBilling{n.Meta.ExpiresOn, n.Meta.Price, n.Meta.AutoRenewal}

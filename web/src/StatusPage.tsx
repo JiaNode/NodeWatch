@@ -9,8 +9,9 @@ import { Empty, ErrorText, errorMessage, StatusDot, ThemeMenu } from "./common";
 import { cn } from "@/lib/utils";
 import { Actions, Command, Field, Toggle, useSubmit } from "./form";
 import { bytes, daysUntil, expiryText, grouped, shortDuration, systemText } from "./format";
-import { Meter } from "./Meter";
+import { Meter, usage } from "./Meter";
 import { GeoCredit } from "./Nodes";
+import { Hardware } from "./NodeSystem";
 import { type NodeTab, NodeTabs } from "./NodeTabs";
 import { Section, SettingsPage } from "./SettingsPage";
 
@@ -161,8 +162,8 @@ export function StatusPage() {
                     <>
                       <div className="grid gap-2.5">
                         <Meter label="CPU" percent={n.cpu} detail="" />
-                        <Meter label="内存" percent={n.mem} detail="" />
-                        <Meter label="磁盘" percent={n.disk} detail="" />
+                        <Meter label="内存" percent={n.mem} detail={usage(n.hardware?.mem_used ?? 0, n.hardware?.mem_total ?? 0).detail} />
+                        <Meter label="磁盘" percent={n.disk} detail={usage(n.hardware?.disk_used ?? 0, n.hardware?.disk_total ?? 0).detail} />
                       </div>
                       <p className="mt-auto text-xs text-muted-foreground tabular-nums">
                         ↓ {bytes(n.rx_rate)}/s · ↑ {bytes(n.tx_rate)}/s
@@ -183,7 +184,7 @@ export function StatusPage() {
 
 function PublicDetail({ data, node, failed }: { data: PublicStatus; node: PublicNode | undefined; failed: boolean }) {
   const { show } = data;
-  const all: [boolean, NodeTab][] = [[show.metrics || show.conns || show.disk_io, "performance"], [show.latency, "latency"], [show.traffic, "traffic"]];
+  const all: [boolean, NodeTab][] = [[show.metrics || show.conns || show.disk_io, "performance"], [show.latency, "latency"], [show.traffic, "traffic"], [show.hardware, "hardware"]];
   const tabs = all.filter(([on]) => on).map(([, tab]) => tab);
   return (
     <main className="mx-auto grid max-w-6xl grid-cols-1 gap-6 p-4 py-8 md:p-8">
@@ -207,7 +208,7 @@ function PublicDetail({ data, node, failed }: { data: PublicStatus; node: Public
             </p>
             {node.note && <p className="text-sm wrap-anywhere whitespace-pre-wrap text-muted-foreground">{node.note}</p>}
           </div>
-          <NodeTabs key={node.id} node={toNode(node)} tabs={tabs} source={publicSource} />
+          <NodeTabs key={node.id} node={toNode(node)} tabs={tabs} source={publicSource} hardware={node.hardware && <Hardware hardware={node.hardware} />} />
           <GeoCredit nodes={[toNode(node)]} />
         </>
       )}
@@ -222,6 +223,7 @@ const SHOW: [keyof PublicShow, string, string][] = [
   ["latency", "延迟图表", "延迟和丢包的历史。目标名称会公开，地址和端口不会"],
   ["traffic", "流量统计", "每日流量、本周期用量和上限"],
   ["info", "系统、地区和标签", "操作系统、CPU 核心数、地区和标签"],
+  ["hardware", "硬件详情", "CPU 型号、架构、虚拟化、进程数，以及内存、磁盘和交换分区的容量与用量。不含内核版本"],
   ["billing", "到期日和价格", "到期日、价格和是否自动续费"],
 ];
 

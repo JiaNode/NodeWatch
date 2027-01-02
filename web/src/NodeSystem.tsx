@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Card } from "@/components/ui/card";
-import type { Node } from "./api";
+import type { Node, PublicHardware } from "./api";
 import { bytes, dateTime, duration } from "./format";
 
 export function System({ node }: { node: Node }) {
@@ -37,6 +37,28 @@ export function System({ node }: { node: Node }) {
     ["添加时间", dateTime(node.created_at)],
     ["最后在线", node.online ? "现在" : node.last_seen > 0 && dateTime(node.last_seen)],
   ];
+  return <Facts facts={facts} />;
+}
+
+/** 公开状态页的硬件详情。 */
+export function Hardware({ hardware: h }: { hardware: PublicHardware }) {
+  const used = (used: number | null, total: number | null) => used !== null && !!total && `${bytes(used)} / ${bytes(total)}`;
+  return (
+    <Facts
+      facts={[
+        ["CPU", h.cpu_model],
+        ["架构", h.arch],
+        ["虚拟化", h.virt],
+        ["内存", used(h.mem_used, h.mem_total)],
+        ["磁盘", used(h.disk_used, h.disk_total)],
+        ["交换分区", h.swap_total === 0 ? "未启用" : used(h.swap_used, h.swap_total)],
+        ["进程数", h.processes],
+      ]}
+    />
+  );
+}
+
+function Facts({ facts }: { facts: [string, ReactNode][] }) {
   return (
     <Card className="p-5 md:p-6">
       <dl className="grid gap-x-6 gap-y-5 text-sm sm:grid-cols-2 xl:grid-cols-3">

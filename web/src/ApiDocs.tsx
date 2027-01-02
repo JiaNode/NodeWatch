@@ -81,7 +81,7 @@ const ENDPOINTS: Endpoint[] = [
   },
   { method: "DELETE", path: "/api/v1/nodes/{id}/traffic-correction", title: "取消流量校正", scope: "nodes:write", note: "成功时返回 204。" },
   { method: "DELETE", path: "/api/v1/nodes/{id}", title: "删除节点", scope: "nodes:write", placeholder: true, note: "把 NODE_ID 换成节点列表中的 id。会立即删除节点和全部历史数据，并让它的凭证失效，无法恢复。" },
-  { method: "GET", path: "/api/v1/public/status", title: "公开状态页数据", scope: "", note: "没有开启状态页时返回 404。" },
+  { method: "GET", path: "/api/v1/public/status", title: "公开状态页数据", scope: "", note: "没有开启状态页时返回 404。默认只有百分比；在“状态页”打开“硬件详情”后，每个节点会多出 hardware，含 CPU 型号和内存、磁盘容量等。" },
   { method: "GET", path: "/healthz", title: "面板是否正常", scope: "", note: "正常时返回 ok，适合给外部监控使用。" },
 ];
 
